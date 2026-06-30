@@ -171,7 +171,7 @@ class SuppliersController extends Controller
                 (string) (int) ($supplier['lot_count'] ?? 0),
                 number_format((float) ($supplier['total_qty'] ?? 0), 2, '.', ''),
                 number_format((float) ($supplier['remaining_qty'] ?? 0), 2, '.', ''),
-                number_format((float) ($supplier['total_value'] ?? 0), 2, '.', ''),
+                number_format((float) Decimal::round($supplier['total_value'] ?? 0), 2, '.', ''),
                 (string) (int) ($supplier['product_count'] ?? 0),
                 (string) ($supplier['first_supply'] ?? ''),
                 (string) ($supplier['last_supply'] ?? ''),
@@ -209,13 +209,16 @@ class SuppliersController extends Controller
 
             $qtyInitial = (float) ($row['quantity_initial_base'] ?? 0);
             $qtyRemaining = (float) ($row['quantity_remaining_base'] ?? 0);
-            $unitCost = (float) ($row['unit_cost_base'] ?? 0);
+            $unitCost = $row['unit_cost_base'] ?? 0;
             $openedAt = (string) ($row['opened_at'] ?? '');
 
             $suppliers[$supplierKey]['lot_count'] += 1;
             $suppliers[$supplierKey]['total_qty'] += $qtyInitial;
             $suppliers[$supplierKey]['remaining_qty'] += $qtyRemaining;
-            $suppliers[$supplierKey]['total_value'] += $qtyInitial * $unitCost;
+            $suppliers[$supplierKey]['total_value'] = Decimal::add(
+                $suppliers[$supplierKey]['total_value'] ?? 0,
+                Decimal::mul((string) $qtyInitial, $unitCost)
+            );
             $productId = (int) ($row['product_id'] ?? 0);
             if ($productId > 0) {
                 $suppliers[$supplierKey]['product_ids'][$productId] = true;

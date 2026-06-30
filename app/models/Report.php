@@ -71,8 +71,8 @@ class Report extends Model
         $cogs = $this->getCogsFromInvoices($companyId, $fromDate, $toDate);
         $stockPurchases = $this->getExpenseTotal($companyId, $fromDate, $toDate, 'achat_stock', false);
         $otherExpenses = $this->getExpenseTotal($companyId, $fromDate, $toDate, 'achat_stock', true);
-        $grossMargin = $revenue - $cogs;
-        $net = $grossMargin - $otherExpenses;
+        $grossMargin = Decimal::sub($revenue, $cogs);
+        $net = Decimal::sub($grossMargin, $otherExpenses);
 
         $from = new DateTimeImmutable($fromDate);
         $to = new DateTimeImmutable($toDate);
@@ -83,8 +83,8 @@ class Report extends Model
         $prevRevenue = $this->getRevenueFromInvoices($companyId, $previousFrom->format('Y-m-d'), $previousTo->format('Y-m-d'));
         $prevCogs = $this->getCogsFromInvoices($companyId, $previousFrom->format('Y-m-d'), $previousTo->format('Y-m-d'));
         $prevOtherExpenses = $this->getExpenseTotal($companyId, $previousFrom->format('Y-m-d'), $previousTo->format('Y-m-d'), 'achat_stock', true);
-        $prevGrossMargin = $prevRevenue - $prevCogs;
-        $prevNet = $prevGrossMargin - $prevOtherExpenses;
+        $prevGrossMargin = Decimal::sub($prevRevenue, $prevCogs);
+        $prevNet = Decimal::sub($prevGrossMargin, $prevOtherExpenses);
 
         $vatRow = $this->db->fetchOne(
             'SELECT COALESCE(SUM(tax_amount), 0) AS vat_due
@@ -102,43 +102,43 @@ class Report extends Model
             ]
         );
 
-        $grossMarginRate = $revenue > 0 ? ($grossMargin / $revenue) * 100 : 0.0;
-        $expenseRatio = $revenue > 0 ? ($otherExpenses / $revenue) * 100 : 0.0;
+        $grossMarginRate = Decimal::gt($revenue, '0') ? (float) Decimal::round(Decimal::mul(Decimal::div($grossMargin, $revenue, 4), '100')) : 0.0;
+        $expenseRatio = Decimal::gt($revenue, '0') ? (float) Decimal::round(Decimal::mul(Decimal::div($otherExpenses, $revenue, 4), '100')) : 0.0;
         $clientDebt = $this->getClientDebt($companyId, $toDate);
         $cashSummary = $this->getCashSummary($companyId, $fromDate, $toDate);
         $stockValue = $this->getStockValue($companyId);
-        $revenueDelta = $revenue - $prevRevenue;
-        $cogsDelta = $cogs - $prevCogs;
-        $expensesDelta = $otherExpenses - $prevOtherExpenses;
-        $netDelta = $net - $prevNet;
+        $revenueDelta = Decimal::sub($revenue, $prevRevenue);
+        $cogsDelta = Decimal::sub($cogs, $prevCogs);
+        $expensesDelta = Decimal::sub($otherExpenses, $prevOtherExpenses);
+        $netDelta = Decimal::sub($net, $prevNet);
 
         return [
-            'revenue' => $revenue,
-            'cogs' => $cogs,
-            'gross_margin' => $grossMargin,
-            'expenses' => $otherExpenses,
-            'net' => $net,
-            'vat_due' => (float) ($vatRow['vat_due'] ?? 0),
-            'client_debt' => $clientDebt,
+            'revenue' => (float) Decimal::round($revenue),
+            'cogs' => (float) Decimal::round($cogs),
+            'gross_margin' => (float) Decimal::round($grossMargin),
+            'expenses' => (float) Decimal::round($otherExpenses),
+            'net' => (float) Decimal::round($net),
+            'vat_due' => (float) Decimal::round($vatRow['vat_due'] ?? 0),
+            'client_debt' => (float) Decimal::round($clientDebt),
             'profit_margin' => round($grossMarginRate, 2),
             'expense_ratio' => round($expenseRatio, 2),
             'cash_available' => (float) ($cashSummary['cash'] ?? 0),
             'cash_in' => (float) ($cashSummary['payments'] ?? 0),
             'cash_out' => (float) ($cashSummary['expenses'] ?? 0),
-            'stock_value' => $stockValue,
-            'stock_purchases' => $stockPurchases,
-            'revenue_delta' => round($revenueDelta, 2),
-            'expenses_delta' => round($expensesDelta, 2),
-            'net_delta' => round($netDelta, 2),
-            'revenue_prev' => $prevRevenue,
-            'cogs_prev' => $prevCogs,
-            'expenses_prev' => $prevOtherExpenses,
-            'net_prev' => $prevNet,
+            'stock_value' => (float) Decimal::round($stockValue),
+            'stock_purchases' => (float) Decimal::round($stockPurchases),
+            'revenue_delta' => (float) Decimal::round($revenueDelta),
+            'expenses_delta' => (float) Decimal::round($expensesDelta),
+            'net_delta' => (float) Decimal::round($netDelta),
+            'revenue_prev' => (float) Decimal::round($prevRevenue),
+            'cogs_prev' => (float) Decimal::round($prevCogs),
+            'expenses_prev' => (float) Decimal::round($prevOtherExpenses),
+            'net_prev' => (float) Decimal::round($prevNet),
             'revenue_trend' => $this->computeTrend($revenue, $prevRevenue),
             'cogs_trend' => $this->computeTrend($cogs, $prevCogs),
             'expenses_trend' => $this->computeTrend($otherExpenses, $prevOtherExpenses),
             'net_trend' => $this->computeTrend($net, $prevNet),
-            'cogs_delta' => round($cogsDelta, 2),
+            'cogs_delta' => (float) Decimal::round($cogsDelta),
         ];
     }
 
@@ -204,9 +204,9 @@ class Report extends Model
         while ($cursor <= $toMonth) {
             $key = $cursor->format('Y-m');
             $labels[] = $key;
-            $invoiceIncomeByMonth[$key] = 0.0;
-            $occasionalIncomeByMonth[$key] = 0.0;
-            $expenseByMonth[$key] = 0.0;
+            $invoiceIncomeByMonth[$key] = '0';
+            $occasionalIncomeByMonth[$key] = '0';
+            $expenseByMonth[$key] = '0';
             $cursor = $cursor->modify('+1 month');
         }
 
@@ -217,9 +217,9 @@ class Report extends Model
             }
 
             if ((string) $row['type'] === 'income') {
-                $occasionalIncomeByMonth[$key] += (float) ($row['debit_total'] ?? 0);
+                $occasionalIncomeByMonth[$key] = Decimal::add($occasionalIncomeByMonth[$key], $row['debit_total'] ?? 0);
             } elseif ((string) $row['type'] === 'expense') {
-                $expenseByMonth[$key] += (float) ($row['credit_total'] ?? 0);
+                $expenseByMonth[$key] = Decimal::add($expenseByMonth[$key], $row['credit_total'] ?? 0);
             }
         }
 
@@ -228,7 +228,7 @@ class Report extends Model
             if (!isset($invoiceIncomeByMonth[$key])) {
                 continue;
             }
-            $invoiceIncomeByMonth[$key] += (float) ($row['billed_amount'] ?? 0);
+            $invoiceIncomeByMonth[$key] = Decimal::add($invoiceIncomeByMonth[$key], $row['billed_amount'] ?? 0);
         }
 
         $invoiceIncome = [];
@@ -236,12 +236,12 @@ class Report extends Model
         $incomeTotal = [];
         $expenses = [];
         foreach ($labels as $monthKey) {
-            $invoiceValue = round((float) ($invoiceIncomeByMonth[$monthKey] ?? 0), 2);
-            $occasionalValue = round((float) ($occasionalIncomeByMonth[$monthKey] ?? 0), 2);
-            $invoiceIncome[] = $invoiceValue;
-            $occasionalIncome[] = $occasionalValue;
-            $incomeTotal[] = round($invoiceValue + $occasionalValue, 2);
-            $expenses[] = round((float) ($expenseByMonth[$monthKey] ?? 0), 2);
+            $invoiceValue = Decimal::round($invoiceIncomeByMonth[$monthKey] ?? 0);
+            $occasionalValue = Decimal::round($occasionalIncomeByMonth[$monthKey] ?? 0);
+            $invoiceIncome[] = (float) $invoiceValue;
+            $occasionalIncome[] = (float) $occasionalValue;
+            $incomeTotal[] = (float) Decimal::round(Decimal::add($invoiceValue, $occasionalValue));
+            $expenses[] = (float) Decimal::round($expenseByMonth[$monthKey] ?? 0);
         }
 
         if ($labels === []) {
@@ -318,7 +318,7 @@ class Report extends Model
         foreach ($rows as $row) {
             $key = (string) ($row['subcategory'] ?? 'other');
             $labels[] = $subcategoryLabels[$key] ?? 'Autre';
-            $values[] = round((float) ($row['amount'] ?? 0), 2);
+            $values[] = (float) Decimal::round($row['amount'] ?? 0);
             $colors[] = $subcategoryColors[$key] ?? '#64748B';
         }
 
@@ -376,21 +376,21 @@ class Report extends Model
         $combined = [];
         foreach ($rowsTransactions as $row) {
             $label = (string) ($row['label'] ?? 'Autres');
-            $combined[$label] = ($combined[$label] ?? 0) + (float) ($row['amount'] ?? 0);
+            $combined[$label] = Decimal::add($combined[$label] ?? '0', $row['amount'] ?? 0);
         }
         foreach ($rowsInvoices as $row) {
             $label = (string) ($row['label'] ?? 'Client facture');
-            $combined[$label] = ($combined[$label] ?? 0) + (float) ($row['amount'] ?? 0);
+            $combined[$label] = Decimal::add($combined[$label] ?? '0', $row['amount'] ?? 0);
         }
 
-        arsort($combined);
+        uasort($combined, static fn(string $a, string $b): int => Decimal::compare($b, $a));
         $combined = array_slice($combined, 0, 6, true);
 
         $labels = [];
         $values = [];
         foreach ($combined as $label => $amount) {
             $labels[] = (string) $label;
-            $values[] = round((float) $amount, 2);
+            $values[] = (float) Decimal::round($amount);
         }
 
         if ($labels === []) {
@@ -409,15 +409,15 @@ class Report extends Model
         $revenue = $this->getRevenueFromInvoices($companyId, $fromDate, $toDate);
         $cogs = $this->getCogsFromInvoices($companyId, $fromDate, $toDate);
         $otherExpenses = $this->getExpenseTotal($companyId, $fromDate, $toDate, 'achat_stock', true);
-        $grossMargin = $revenue - $cogs;
-        $net = $grossMargin - $otherExpenses;
+        $grossMargin = Decimal::sub($revenue, $cogs);
+        $net = Decimal::sub($grossMargin, $otherExpenses);
 
         return [
-            'revenue' => $revenue,
-            'cogs' => $cogs,
-            'gross_margin' => $grossMargin,
-            'expenses' => $otherExpenses,
-            'net' => $net,
+            'revenue' => (float) Decimal::round($revenue),
+            'cogs' => (float) Decimal::round($cogs),
+            'gross_margin' => (float) Decimal::round($grossMargin),
+            'expenses' => (float) Decimal::round($otherExpenses),
+            'net' => (float) Decimal::round($net),
         ];
     }
 
@@ -445,9 +445,9 @@ class Report extends Model
         );
 
         return [
-            'assets' => round((float) ($row['assets'] ?? 0), 2),
-            'liabilities' => round((float) ($row['liabilities'] ?? 0), 2),
-            'equity' => round((float) ($row['equity'] ?? 0), 2),
+            'assets' => (float) Decimal::round($row['assets'] ?? 0),
+            'liabilities' => (float) Decimal::round($row['liabilities'] ?? 0),
+            'equity' => (float) Decimal::round($row['equity'] ?? 0),
         ];
     }
 
@@ -473,9 +473,9 @@ class Report extends Model
         );
 
         return [
-            'vat_total' => round((float) ($row['vat_total'] ?? 0), 2),
-            'vat_due' => round((float) ($row['vat_due'] ?? 0), 2),
-            'vat_paid' => round((float) ($row['vat_paid'] ?? 0), 2),
+            'vat_total' => (float) Decimal::round($row['vat_total'] ?? 0),
+            'vat_due' => (float) Decimal::round($row['vat_due'] ?? 0),
+            'vat_paid' => (float) Decimal::round($row['vat_paid'] ?? 0),
         ];
     }
 
@@ -519,12 +519,12 @@ class Report extends Model
         );
 
         return [
-            'revenue' => round((float) ($rowTransactions['revenue'] ?? 0) + (float) ($rowInvoices['revenue'] ?? 0), 2),
-            'expenses' => round((float) ($rowTransactions['expenses'] ?? 0), 2),
+            'revenue' => (float) Decimal::round(Decimal::add($rowTransactions['revenue'] ?? 0, $rowInvoices['revenue'] ?? 0)),
+            'expenses' => (float) Decimal::round($rowTransactions['expenses'] ?? 0),
         ];
     }
 
-    private function getClientDebt(int $companyId, string $toDate): float
+    private function getClientDebt(int $companyId, string $toDate): string
     {
         $row = $this->db->fetchOne(
             'SELECT COALESCE(SUM(i.total - COALESCE(i.paid_amount, 0)), 0) AS client_debt
@@ -532,7 +532,7 @@ class Report extends Model
              WHERE i.company_id = :company_id
                AND COALESCE(i.document_type, \'invoice\') = \'invoice\'
                AND i.status IN (:sent_status, :paid_status, :overdue_status)
-              AND i.invoice_date <= :to_date',
+               AND i.invoice_date <= :to_date',
             [
                 'company_id' => $companyId,
                 'sent_status' => 'sent',
@@ -542,7 +542,7 @@ class Report extends Model
             ]
         );
 
-        return round((float) ($row['client_debt'] ?? 0), 2);
+        return Decimal::round($row['client_debt'] ?? 0);
     }
 
     private function getCashSummary(int $companyId, string $fromDate, string $toDate): array
@@ -594,21 +594,21 @@ class Report extends Model
             ]
         );
 
-        $cashFromInvoices = (float) ($cashInvoicesRow['total_paid'] ?? 0);
-        $transactionsIncome = (float) ($cashTransactionsRow['income_total'] ?? 0);
-        $transactionsExpense = (float) ($cashTransactionsRow['expense_total'] ?? 0);
+        $cashFromInvoices = $cashInvoicesRow['total_paid'] ?? 0;
+        $transactionsIncome = $cashTransactionsRow['income_total'] ?? 0;
+        $transactionsExpense = $cashTransactionsRow['expense_total'] ?? 0;
 
-        $payments = $cashFromInvoices + $transactionsIncome;
-        $cash = $payments - $transactionsExpense;
+        $payments = Decimal::add($cashFromInvoices, $transactionsIncome);
+        $cash = Decimal::sub($payments, $transactionsExpense);
 
         return [
-            'payments' => round($payments, 2),
-            'expenses' => round($transactionsExpense, 2),
-            'cash' => round($cash, 2),
+            'payments' => (float) Decimal::round($payments),
+            'expenses' => (float) Decimal::round($transactionsExpense),
+            'cash' => (float) Decimal::round($cash),
         ];
     }
 
-    private function getRevenueFromInvoices(int $companyId, string $fromDate, string $toDate): float
+    private function getRevenueFromInvoices(int $companyId, string $fromDate, string $toDate): string
     {
         $row = $this->db->fetchOne(
             'SELECT COALESCE(SUM(i.total), 0) AS revenue
@@ -627,10 +627,10 @@ class Report extends Model
             ]
         );
 
-        return round((float) ($row['revenue'] ?? 0), 2);
+        return Decimal::round($row['revenue'] ?? 0);
     }
 
-    private function getCogsFromInvoices(int $companyId, string $fromDate, string $toDate): float
+    private function getCogsFromInvoices(int $companyId, string $fromDate, string $toDate): string
     {
         $row = $this->db->fetchOne(
             'SELECT COALESCE(SUM(it.cogs_amount), 0) AS cogs
@@ -650,7 +650,7 @@ class Report extends Model
             ]
         );
 
-        return round((float) ($row['cogs'] ?? 0), 2);
+        return Decimal::round($row['cogs'] ?? 0);
     }
 
     private function getExpenseTotal(
@@ -659,7 +659,7 @@ class Report extends Model
         string $toDate,
         ?string $subcategory = null,
         bool $excludeSubcategory = false
-    ): float {
+    ): string {
         $params = [
             'company_id' => $companyId,
             'expense_type' => 'expense',
@@ -692,18 +692,20 @@ class Report extends Model
             $params
         );
 
-        return round((float) ($row['amount'] ?? 0), 2);
+        return Decimal::round($row['amount'] ?? 0);
     }
 
-    private function getStockValue(int $companyId): float
+    private function getStockValue(int $companyId): string
     {
         $productModel = new Product($this->db);
         $summary = $productModel->getSummary($companyId);
-        return round((float) ($summary['stock_value'] ?? 0), 2);
+        return Decimal::round($summary['stock_value'] ?? 0);
     }
 
-    private function computeTrend(float $current, float $previous): float
+    private function computeTrend(mixed $current, mixed $previous): float
     {
+        $current = (float) Decimal::round($current);
+        $previous = (float) Decimal::round($previous);
         if ($previous <= 0.0) {
             return $current > 0 ? 100.0 : 0.0;
         }

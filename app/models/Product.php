@@ -164,11 +164,11 @@ class Product extends Model
         return [
             'product_count' => (int) ($row['product_count'] ?? 0),
             'total_quantity' => round((float) ($row['total_quantity'] ?? 0), 2),
-            'stock_value' => round((float) ($row['stock_value'] ?? 0), 2),
+            'stock_value' => (float) Decimal::round($row['stock_value'] ?? 0),
             'low_stock_count' => (int) ($row['low_stock_count'] ?? 0),
             'expired_lot_count' => (int) ($row['expired_lot_count'] ?? 0),
             'expired_quantity' => round((float) ($row['expired_quantity'] ?? 0), 2),
-            'expired_stock_value' => round((float) ($row['expired_stock_value'] ?? 0), 2),
+            'expired_stock_value' => (float) Decimal::round($row['expired_stock_value'] ?? 0),
         ];
     }
 
@@ -318,8 +318,8 @@ class Product extends Model
         $baseUnit = $this->resolveBaseUnitFromPayload($payload);
         $quantity = round((float) ($payload['quantity'] ?? 0), 2);
         $minStock = max(0, round((float) ($payload['min_stock'] ?? 0), 2));
-        $purchasePrice = max(0, round((float) ($payload['purchase_price'] ?? 0), 2));
-        $salePrice = max(0, round((float) ($payload['sale_price'] ?? 0), 2));
+        $purchasePrice = Decimal::max($payload['purchase_price'] ?? 0, '0');
+        $salePrice = Decimal::max($payload['sale_price'] ?? 0, '0');
         $expirationDate = $this->normalizeDate((string) ($payload['expiration_date'] ?? ''));
 
         $name = $this->buildProductDisplayName($name, $supplier);
@@ -327,7 +327,7 @@ class Product extends Model
         if ($name === '' || $quantity <= 0) {
             throw new \InvalidArgumentException('Produit invalide.');
         }
-        if ($salePrice < $purchasePrice) {
+        if (Decimal::lt($salePrice, $purchasePrice)) {
             throw new \InvalidArgumentException('Le prix de vente ne peut pas etre inferieur au prix d achat.');
         }
 
@@ -425,8 +425,8 @@ class Product extends Model
         $colorHex = trim((string) ($payload['color_hex'] ?? ''));
         $baseUnit = $this->resolveBaseUnitFromPayload($payload);
         $minStock = max(0, round((float) ($payload['min_stock'] ?? 0), 2));
-        $purchasePrice = max(0, round((float) ($payload['purchase_price'] ?? 0), 2));
-        $salePrice = max(0, round((float) ($payload['sale_price'] ?? 0), 2));
+        $purchasePrice = Decimal::max($payload['purchase_price'] ?? 0, '0');
+        $salePrice = Decimal::max($payload['sale_price'] ?? 0, '0');
         $expirationDate = $this->normalizeDate((string) ($payload['expiration_date'] ?? ''));
 
         $name = $this->buildProductDisplayName($name, $supplier);
@@ -434,7 +434,7 @@ class Product extends Model
         if ($name === '') {
             throw new \InvalidArgumentException('Produit invalide.');
         }
-        if ($salePrice < $purchasePrice) {
+        if (Decimal::lt($salePrice, $purchasePrice)) {
             throw new \InvalidArgumentException('Le prix de vente ne peut pas etre inferieur au prix d achat.');
         }
 
@@ -600,7 +600,7 @@ class Product extends Model
         if ($sourceType === '') {
             $sourceType = 'manual';
         }
-        $purchaseUnitCost = round((float) ($payload['purchase_unit_cost'] ?? 0), 6);
+        $purchaseUnitCost = Decimal::round($payload['purchase_unit_cost'] ?? 0);
         $expirationDate = $this->normalizeDate((string) ($payload['expiration_date'] ?? ''));
         $supplier = trim((string) ($payload['supplier'] ?? ''));
 
@@ -661,7 +661,7 @@ class Product extends Model
             $movementId = $this->appendMovement($companyId, $productId, $type, $delta, $before, $after, $displayReason, $userId, $reference);
 
             if ($delta > 0) {
-                $unitCostBase = $factorToBase > 0 ? round($purchaseUnitCost / $factorToBase, 6) : 0.0;
+                $unitCostBase = $factorToBase > 0 ? Decimal::round(Decimal::div($purchaseUnitCost, (string) $factorToBase, 6)) : '0';
                 $this->createLotForInflow(
                     $companyId,
                     $productId,
@@ -1911,7 +1911,7 @@ class Product extends Model
 
         $supplierValue = trim($supplier);
         $expirationValue = $this->normalizeDate((string) ($expirationDate ?? ''));
-        $unitCost = max(0, round((float) $unitCostBase, 6));
+        $unitCost = Decimal::max($unitCostBase, '0');
 
         $this->db->execute(
             'INSERT INTO stock_lots (product_id, company_id, lot_code, supplier, source_type, source_reference, quantity_initial_base, quantity_remaining_base, unit_cost_base, expiration_date, opened_at, created_by)

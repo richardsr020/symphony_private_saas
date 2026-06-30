@@ -4,6 +4,8 @@ namespace App\Models;
 
 use DateTimeImmutable;
 
+use App\Core\Decimal;
+
 class Transaction extends Model
 {
     private const TREASURY_EPSILON = 0.0001;
@@ -322,9 +324,9 @@ class Transaction extends Model
         $type = trim((string) ($payload['type'] ?? ''));
         $status = trim((string) ($payload['status'] ?? 'draft'));
         $transactionDate = $this->normalizeDate((string) ($payload['transaction_date'] ?? ''));
-        $amount = round((float) ($payload['amount'] ?? 0), 2);
+        $amount = Decimal::round($payload['amount'] ?? 0);
 
-        if ($description === '' || $transactionDate === null || $amount <= 0) {
+        if ($description === '' || $transactionDate === null || Decimal::lte($amount, '0')) {
             throw new \InvalidArgumentException('Les champs obligatoires de la transaction sont invalides.');
         }
 
@@ -365,10 +367,10 @@ class Transaction extends Model
         }
 
         $isDebit = $type === 'income';
-        $debit = $isDebit ? $amount : 0.00;
-        $credit = $isDebit ? 0.00 : $amount;
+        $debit = $isDebit ? $amount : '0';
+        $credit = $isDebit ? '0' : $amount;
 
-        if ($credit > 0) {
+        if (Decimal::gt($credit, '0')) {
             $this->assertTreasuryCanCoverAmount($companyId, $credit);
         }
 
@@ -421,12 +423,12 @@ class Transaction extends Model
     public function createDebtPayment(int $companyId, int $userId, array $payload): int
     {
         $transactionDate = $this->normalizeDate((string) ($payload['transaction_date'] ?? ''));
-        $amount = round((float) ($payload['amount'] ?? 0), 2);
+        $amount = Decimal::round($payload['amount'] ?? 0);
         $clientName = trim((string) ($payload['debt_client_name'] ?? $payload['client_name'] ?? ''));
         $clientPhoneRaw = trim((string) ($payload['debt_client_phone'] ?? $payload['client_phone'] ?? ''));
         $clientPhone = $this->normalizePhone($clientPhoneRaw);
 
-        if ($transactionDate === null || $amount <= 0) {
+        if ($transactionDate === null || Decimal::lte($amount, '0')) {
             throw new \InvalidArgumentException('Montant ou date de paiement invalide.');
         }
         if ($clientName === '' && $clientPhone === '') {
@@ -441,37 +443,37 @@ class Transaction extends Model
 
         $remaining = $amount;
         $allocations = [];
-        $totalDebt = 0.0;
+        $totalDebt = '0';
 
         foreach ($invoices as $invoice) {
             $invoiceId = (int) ($invoice['id'] ?? 0);
             if ($invoiceId <= 0) {
                 continue;
             }
-            $total = round((float) ($invoice['total'] ?? 0), 2);
+            $total = Decimal::round($invoice['total'] ?? 0);
             $statusValue = (string) ($invoice['status'] ?? '');
-            $paid = round((float) ($invoice['paid_amount'] ?? 0), 2);
-            if ($statusValue === 'paid' && $paid <= 0.009) {
+            $paid = Decimal::round($invoice['paid_amount'] ?? 0);
+            if ($statusValue === 'paid' && Decimal::lte($paid, '0.009')) {
                 $paid = $total;
             }
-            $balance = max($total - $paid, 0);
-            $totalDebt += $balance;
-            if ($remaining <= 0.009 || $balance <= 0) {
+            $balance = Decimal::max(Decimal::sub($total, $paid), '0');
+            $totalDebt = Decimal::add($totalDebt, $balance);
+            if (Decimal::lte($remaining, '0.009') || Decimal::lte($balance, '0')) {
                 continue;
             }
-            $apply = min($balance, $remaining);
-            $apply = round($apply, 2);
-            if ($apply <= 0) {
+            $apply = Decimal::min($balance, $remaining);
+            $apply = Decimal::round($apply);
+            if (Decimal::lte($apply, '0')) {
                 continue;
             }
             $allocations[] = [
                 'invoice_id' => $invoiceId,
                 'amount' => $apply,
             ];
-            $remaining = round(max($remaining - $apply, 0), 2);
+            $remaining = Decimal::round(Decimal::max(Decimal::sub($remaining, $apply), '0'));
         }
 
-        if ($amount > $totalDebt + 0.01) {
+        if (Decimal::gt($amount, Decimal::add($totalDebt, '0.01'))) {
             throw new \InvalidArgumentException('Montant superieur a la dette du client.');
         }
 
@@ -536,7 +538,7 @@ class Transaction extends Model
             );
             $allocatedByInvoice = [];
             foreach ($allocRows as $row) {
-                $allocatedByInvoice[(int) ($row['invoice_id'] ?? 0)] = round((float) ($row['amount'] ?? 0), 2);
+                $allocatedByInvoice[(int) ($row['invoice_id'] ?? 0)] = Decimal::round($row['amount'] ?? 0);
             }
 
             foreach ($invoiceRows as $invoiceRow) {
@@ -546,13 +548,13 @@ class Transaction extends Model
                 }
 
                 $statusValue = (string) ($invoiceRow['status'] ?? '');
-                $total = round((float) ($invoiceRow['total'] ?? 0), 2);
-                $paidRaw = round((float) ($invoiceRow['paid_amount'] ?? 0), 2);
-                $effectivePaid = ($statusValue === 'paid' && $paidRaw <= 0.009) ? $total : $paidRaw;
-                $allocated = (float) ($allocatedByInvoice[$iid] ?? 0.0);
-                $missing = round(max($effectivePaid - $allocated, 0), 2);
+                $total = Decimal::round($invoiceRow['total'] ?? 0);
+                $paidRaw = Decimal::round($invoiceRow['paid_amount'] ?? 0);
+                $effectivePaid = ($statusValue === 'paid' && Decimal::lte($paidRaw, '0.009')) ? $total : $paidRaw;
+                $allocated = $allocatedByInvoice[$iid] ?? '0';
+                $missing = Decimal::round(Decimal::max(Decimal::sub($effectivePaid, $allocated), '0'));
 
-                if ($missing <= 0.009) {
+                if (Decimal::lte($missing, '0.009')) {
                     continue;
                 }
 
@@ -573,8 +575,8 @@ class Transaction extends Model
                 $backfillDate = $this->normalizeDate((string) ($info['paid_date'] ?? ''))
                     ?? $this->normalizeDate((string) ($info['invoice_date'] ?? ''))
                     ?? (string) $transactionDate;
-                $backfillAmount = round((float) ($info['amount'] ?? 0), 2);
-                if ($backfillAmount <= 0.009) {
+                $backfillAmount = Decimal::round($info['amount'] ?? 0);
+                if (Decimal::lte($backfillAmount, '0.009')) {
                     continue;
                 }
 
@@ -607,7 +609,7 @@ class Transaction extends Model
                         'transaction_id' => $backfillTransactionId,
                         'account_id' => $accountId,
                         'debit' => $backfillAmount,
-                        'credit' => 0.0,
+                        'credit' => '0',
                         'description' => $backfillLabel,
                     ]
                 );
@@ -653,15 +655,15 @@ class Transaction extends Model
                     'transaction_id' => $transactionId,
                     'account_id' => $accountId,
                     'debit' => $amount,
-                    'credit' => 0.0,
+                    'credit' => '0',
                     'description' => $description,
                 ]
             );
 
             foreach ($allocations as $allocation) {
                 $invoiceId = (int) ($allocation['invoice_id'] ?? 0);
-                $paymentAmount = round((float) ($allocation['amount'] ?? 0), 2);
-                if ($invoiceId <= 0 || $paymentAmount <= 0) {
+                $paymentAmount = Decimal::round($allocation['amount'] ?? 0);
+                if ($invoiceId <= 0 || Decimal::lte($paymentAmount, '0')) {
                     continue;
                 }
 
@@ -699,16 +701,16 @@ class Transaction extends Model
         int $companyId,
         int $userId,
         int $invoiceId,
-        float $amount,
+        mixed $amount,
         ?string $transactionDate = null,
         ?int $accountId = null,
         ?string $description = null
     ): int {
         $invoiceId = (int) $invoiceId;
-        $amount = round((float) $amount, 2);
+        $amount = Decimal::round($amount);
         $transactionDate = $this->normalizeDate((string) ($transactionDate ?? '')) ?? date('Y-m-d');
 
-        if ($invoiceId <= 0 || $amount <= 0) {
+        if ($invoiceId <= 0 || Decimal::lte($amount, '0')) {
             throw new \InvalidArgumentException('Paiement facture invalide.');
         }
 
@@ -738,11 +740,11 @@ class Transaction extends Model
         $clientPhone = trim((string) ($invoice['customer_phone'] ?? ''));
         $status = (string) ($invoice['status'] ?? '');
 
-        $total = round((float) ($invoice['total'] ?? 0), 2);
-        $paidAmountRaw = round((float) ($invoice['paid_amount'] ?? 0), 2);
-        $effectivePaid = ($status === 'paid' && $paidAmountRaw <= 0.009) ? $total : $paidAmountRaw;
+        $total = Decimal::round($invoice['total'] ?? 0);
+        $paidAmountRaw = Decimal::round($invoice['paid_amount'] ?? 0);
+        $effectivePaid = ($status === 'paid' && Decimal::lte($paidAmountRaw, '0.009')) ? $total : $paidAmountRaw;
 
-        if ($total <= 0) {
+        if (Decimal::lte($total, '0')) {
             throw new \InvalidArgumentException('Facture invalide (total <= 0).');
         }
 
@@ -756,10 +758,10 @@ class Transaction extends Model
                 'invoice_id' => $invoiceId,
             ]
         );
-        $allocated = round((float) ($allocRow['amount'] ?? 0), 2);
+        $allocated = Decimal::round($allocRow['amount'] ?? 0);
 
-        $remaining = round(max($total - $effectivePaid, 0), 2);
-        if ($amount > ($remaining + 0.01)) {
+        $remaining = Decimal::round(Decimal::max(Decimal::sub($total, $effectivePaid), '0'));
+        if (Decimal::gt($amount, Decimal::add($remaining, '0.01'))) {
             throw new \InvalidArgumentException('Montant superieur au reste a payer.');
         }
 
@@ -780,8 +782,8 @@ class Transaction extends Model
         }
 
         try {
-            $missingAllocation = round(max($effectivePaid - $allocated, 0), 2);
-            if ($missingAllocation > 0.009) {
+            $missingAllocation = Decimal::round(Decimal::max(Decimal::sub($effectivePaid, $allocated), '0'));
+            if (Decimal::gt($missingAllocation, '0.009')) {
                 $backfillDate = $this->normalizeDate((string) ($invoice['paid_date'] ?? ''))
                     ?? $this->normalizeDate((string) ($invoice['invoice_date'] ?? ''))
                     ?? $transactionDate;
@@ -816,7 +818,7 @@ class Transaction extends Model
                         'transaction_id' => $backfillTransactionId,
                         'account_id' => $accountId,
                         'debit' => $missingAllocation,
-                        'credit' => 0.0,
+                        'credit' => '0',
                         'description' => $backfillLabel,
                     ]
                 );
@@ -870,7 +872,7 @@ class Transaction extends Model
                     'transaction_id' => $transactionId,
                     'account_id' => $accountId,
                     'debit' => $amount,
-                    'credit' => 0.0,
+                    'credit' => '0',
                     'description' => $label,
                 ]
             );
@@ -983,15 +985,15 @@ class Transaction extends Model
         $receiptNumber = (string) ($rows[0]['receipt_number'] ?? '');
         $clientName = (string) ($rows[0]['client_name'] ?? '');
         $clientPhone = (string) ($rows[0]['client_phone'] ?? '');
-        $totalPaid = 0.0;
+        $totalPaid = '0';
         $allocations = [];
 
         foreach ($rows as $row) {
-            $amount = round((float) ($row['amount'] ?? 0), 2);
-            $totalPaid += $amount;
-            $invoiceTotal = round((float) ($row['total'] ?? 0), 2);
-            $invoicePaid = round((float) ($row['paid_amount'] ?? 0), 2);
-            $remaining = max($invoiceTotal - $invoicePaid, 0);
+            $amount = Decimal::round($row['amount'] ?? 0);
+            $totalPaid = Decimal::add($totalPaid, $amount);
+            $invoiceTotal = Decimal::round($row['total'] ?? 0);
+            $invoicePaid = Decimal::round($row['paid_amount'] ?? 0);
+            $remaining = Decimal::max(Decimal::sub($invoiceTotal, $invoicePaid), '0');
             $allocations[] = [
                 'invoice_number' => (string) ($row['invoice_number'] ?? ''),
                 'invoice_date' => (string) ($row['invoice_date'] ?? ''),
@@ -1009,7 +1011,7 @@ class Transaction extends Model
             'payment_group_ref' => (string) ($rows[0]['payment_group_ref'] ?? ''),
             'client_name' => $clientName !== '' ? $clientName : (string) ($rows[0]['client_name'] ?? ''),
             'client_phone' => $clientPhone !== '' ? $clientPhone : (string) ($rows[0]['client_phone'] ?? ''),
-            'total_paid' => round($totalPaid, 2),
+            'total_paid' => Decimal::round($totalPaid),
             'allocations' => $allocations,
         ];
     }
@@ -1028,9 +1030,9 @@ class Transaction extends Model
         $type = trim((string) ($payload['type'] ?? ''));
         $status = trim((string) ($payload['status'] ?? 'draft'));
         $transactionDate = $this->normalizeDate((string) ($payload['transaction_date'] ?? ''));
-        $amount = round((float) ($payload['amount'] ?? 0), 2);
+        $amount = Decimal::round($payload['amount'] ?? 0);
 
-        if ($description === '' || $transactionDate === null || $amount <= 0) {
+        if ($description === '' || $transactionDate === null || Decimal::lte($amount, '0')) {
             throw new \InvalidArgumentException('Les champs obligatoires de la transaction sont invalides.');
         }
 
@@ -1081,20 +1083,20 @@ class Transaction extends Model
         }
 
         $isDebit = $type === 'income';
-        $debit = $isDebit ? $amount : 0.00;
-        $credit = $isDebit ? 0.00 : $amount;
+        $debit = $isDebit ? $amount : '0';
+        $credit = $isDebit ? '0' : $amount;
 
-        $existingDebit = 0.0;
-        $existingCredit = 0.0;
+        $existingDebit = '0';
+        $existingCredit = '0';
         foreach ((array) ($existing['entries'] ?? []) as $entry) {
-            $existingDebit += (float) ($entry['debit'] ?? 0);
-            $existingCredit += (float) ($entry['credit'] ?? 0);
+            $existingDebit = Decimal::add($existingDebit, $entry['debit'] ?? 0);
+            $existingCredit = Decimal::add($existingCredit, $entry['credit'] ?? 0);
         }
-        $existingNet = $existingDebit - $existingCredit;
-        $newNet = $debit - $credit;
-        $netDelta = $newNet - $existingNet;
-        if ($netDelta < 0) {
-            $this->assertTreasuryCanCoverAmount($companyId, abs($netDelta));
+        $existingNet = Decimal::sub($existingDebit, $existingCredit);
+        $newNet = Decimal::sub($debit, $credit);
+        $netDelta = Decimal::sub($newNet, $existingNet);
+        if (Decimal::lt($netDelta, '0')) {
+            $this->assertTreasuryCanCoverAmount($companyId, Decimal::abs($netDelta));
         }
 
         $fiscalPeriodId = (new FiscalPeriod($this->db))->resolvePeriodIdForDate($companyId, (string) $transactionDate);
@@ -1339,20 +1341,20 @@ class Transaction extends Model
         return preg_replace('/[^0-9]+/', '', trim($value));
     }
 
-    private function assertTreasuryCanCoverAmount(int $companyId, float $requiredAmount): void
+    private function assertTreasuryCanCoverAmount(int $companyId, mixed $requiredAmount): void
     {
-        $requiredAmount = round(max(0, $requiredAmount), 2);
-        if ($requiredAmount <= 0) {
+        $requiredAmount = Decimal::max($requiredAmount, '0');
+        if (Decimal::lte($requiredAmount, '0')) {
             return;
         }
 
         $available = $this->getAvailableTreasuryBalance($companyId);
-        if (($available + self::TREASURY_EPSILON) < $requiredAmount) {
+        if (Decimal::lt(Decimal::add($available, (string) self::TREASURY_EPSILON), $requiredAmount)) {
             throw new \InvalidArgumentException('Tresorerie insuffisante pour cette transaction.');
         }
     }
 
-    private function getAvailableTreasuryBalance(int $companyId): float
+    private function getAvailableTreasuryBalance(int $companyId): string
     {
         $transactionsRow = $this->db->fetchOne(
             'SELECT COALESCE(SUM(j.debit - j.credit), 0) AS amount
@@ -1390,10 +1392,9 @@ class Transaction extends Model
             ]
         );
 
-        return round(
-            (float) ($transactionsRow['amount'] ?? 0)
-            + (float) ($invoicesRow['amount'] ?? 0),
-            2
+        return Decimal::add(
+            $transactionsRow['amount'] ?? 0,
+            $invoicesRow['amount'] ?? 0
         );
     }
 }

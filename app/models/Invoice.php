@@ -4,6 +4,8 @@ namespace App\Models;
 
 use DateTimeImmutable;
 
+use App\Core\Decimal;
+
 class Invoice extends Model
 {
     private function hasStockReservation(?array $invoice): bool
@@ -289,10 +291,10 @@ class Invoice extends Model
         );
 
         return [
-            'total_billed' => (float) ($row['total_billed'] ?? 0),
-            'total_paid' => (float) ($row['total_paid'] ?? 0),
-            'total_pending' => (float) ($row['total_pending'] ?? 0),
-            'total_overdue' => (float) ($row['total_overdue'] ?? 0),
+            'total_billed' => $row['total_billed'] ?? '0',
+            'total_paid' => $row['total_paid'] ?? '0',
+            'total_pending' => $row['total_pending'] ?? '0',
+            'total_overdue' => $row['total_overdue'] ?? '0',
         ];
     }
 
@@ -403,9 +405,9 @@ class Invoice extends Model
                 'rows' => [],
                 'summary' => [
                     'invoice_count' => 0,
-                    'total' => 0.0,
-                    'paid' => 0.0,
-                    'debt' => 0.0,
+                    'total' => '0',
+                    'paid' => '0',
+                    'debt' => '0',
                     'debt_count' => 0,
                     'is_regular' => false,
                 ],
@@ -463,24 +465,24 @@ class Invoice extends Model
 
         $summary = [
             'invoice_count' => 0,
-            'total' => 0.0,
-            'paid' => 0.0,
-            'debt' => 0.0,
+            'total' => '0',
+            'paid' => '0',
+            'debt' => '0',
             'debt_count' => 0,
             'is_regular' => false,
         ];
         $client = null;
         foreach ($rows as &$row) {
-            $total = round((float) ($row['total'] ?? 0), 2);
-            $paid = round((float) ($row['paid_amount'] ?? 0), 2);
-            $debt = round(max($total - $paid, 0), 2);
+            $total = Decimal::round($row['total'] ?? 0);
+            $paid = Decimal::round($row['paid_amount'] ?? 0);
+            $debt = Decimal::round(Decimal::max(Decimal::sub($total, $paid), 0));
             $row['debt_amount'] = $debt;
 
             $summary['invoice_count']++;
-            $summary['total'] += $total;
-            $summary['paid'] += $paid;
-            $summary['debt'] += $debt;
-            if ($debt > 0.009) {
+            $summary['total'] = Decimal::add($summary['total'], $total);
+            $summary['paid'] = Decimal::add($summary['paid'], $paid);
+            $summary['debt'] = Decimal::add($summary['debt'], $debt);
+            if (Decimal::gt($debt, '0.009')) {
                 $summary['debt_count']++;
             }
 
@@ -493,9 +495,9 @@ class Invoice extends Model
         }
         unset($row);
 
-        $summary['total'] = round($summary['total'], 2);
-        $summary['paid'] = round($summary['paid'], 2);
-        $summary['debt'] = round($summary['debt'], 2);
+        $summary['total'] = Decimal::round($summary['total']);
+        $summary['paid'] = Decimal::round($summary['paid']);
+        $summary['debt'] = Decimal::round($summary['debt']);
         $summary['is_regular'] = $summary['invoice_count'] >= 2;
 
         return [
@@ -647,25 +649,30 @@ class Invoice extends Model
         $parsed = $this->parseInvoiceItemsFromPayload($companyId, $payload, $invoiceType);
         $items = $parsed['items'];
         $labor = $this->parseLaborFromPayload($payload);
-        $laborAmount = (float) $labor['amount'];
-        $laborTaxRate = (float) $labor['tax_rate'];
-        $laborTaxAmount = (float) $labor['tax_amount'];
+        $laborAmount = $labor['amount'];
+        $laborTaxRate = $labor['tax_rate'];
+        $laborTaxAmount = $labor['tax_amount'];
 
-        $subtotal = (float) $parsed['subtotal'] + $laborAmount;
-        $taxAmount = (float) $parsed['tax_amount'] + $laborTaxAmount;
+        $subtotal = Decimal::add($parsed['subtotal'], $laborAmount);
+        $taxAmount = Decimal::add($parsed['tax_amount'], $laborTaxAmount);
         $this->assertStockAvailabilityForItems($companyId, $items, $invoiceType);
 
         $discountType = trim((string) ($payload['discount_type'] ?? 'percent'));
-        $discountRaw = round((float) ($payload['discount_value'] ?? 0), 2);
-        $gross = $subtotal + $taxAmount;
-        $discount = $discountType === 'percent' ? $gross * ($discountRaw / 100) : $discountRaw;
-        $discount = max(0, min($discount, $gross));
-        $total = round($gross - $discount, 2);
-        $deposit = max(0, round((float) ($payload['deposit_value'] ?? 0), 2));
-        $paidAmount = min($deposit, $total);
+        $discountRaw = Decimal::round($payload['discount_value'] ?? 0);
+        $gross = Decimal::add($subtotal, $taxAmount);
+
+        if ($discountType === 'percent') {
+            $discount = Decimal::mul($gross, Decimal::div($discountRaw, 100, 4));
+        } else {
+            $discount = $discountRaw;
+        }
+        $discount = Decimal::max('0', Decimal::min($discount, $gross));
+        $total = Decimal::round(Decimal::sub($gross, $discount));
+        $deposit = Decimal::round(Decimal::max('0', Decimal::round($payload['deposit_value'] ?? 0)));
+        $paidAmount = Decimal::min($deposit, $total);
         if ($documentType === 'proforma') {
-            $paidAmount = 0.0;
-            $deposit = 0.0;
+            $paidAmount = '0';
+            $deposit = '0';
             $status = 'draft';
         } elseif ($clientType === 'anonymous') {
             $paidAmount = $total;
@@ -676,10 +683,10 @@ class Invoice extends Model
             $deposit = $total;
             $status = 'paid';
         } elseif ($status !== 'draft') {
-            $status = $paidAmount >= ($total - 0.009) ? 'paid' : 'sent';
+            $status = Decimal::gte($paidAmount, Decimal::sub($total, '0.009')) ? 'paid' : 'sent';
         }
-        $remaining = max($total - $paidAmount, 0);
-        if ($documentType !== 'proforma' && ($clientType === 'anonymous' || $status === 'paid' || $remaining <= 0.009)) {
+        $remaining = Decimal::max(Decimal::sub($total, $paidAmount), '0');
+        if ($documentType !== 'proforma' && ($clientType === 'anonymous' || $status === 'paid' || Decimal::lte($remaining, '0.009'))) {
             $dueDate = $invoiceDate;
         }
         $notes = $this->buildNotes($payload, $discountType, $discountRaw, $deposit, $remaining);
@@ -696,7 +703,7 @@ class Invoice extends Model
             throw new \InvalidArgumentException('Ce numero facture existe deja.');
         }
 
-        $averageTaxRate = $subtotal > 0 ? round(($taxAmount / $subtotal) * 100, 2) : 0;
+        $averageTaxRate = Decimal::gt($subtotal, '0') ? Decimal::round(Decimal::mul(Decimal::div($taxAmount, $subtotal, 4), '100')) : '0';
         $fiscalPeriodId = (new FiscalPeriod($this->db))->resolvePeriodIdForDate($companyId, (string) $invoiceDate);
         $issuer = $this->getIssuerSnapshot($companyId);
 
@@ -740,12 +747,12 @@ class Invoice extends Model
 	                    'customer_tax_id' => $customerTaxId !== '' ? $customerTaxId : null,
 	                    'customer_address' => $customerAddress !== '' ? $customerAddress : null,
 	                    'customer_description' => $customerDescription !== '' ? $customerDescription : null,
-	                    'subtotal' => round($subtotal, 2),
+	                    'subtotal' => Decimal::round($subtotal),
 	                    'tax_rate' => $averageTaxRate,
-	                    'tax_amount' => round($taxAmount, 2),
-	                    'labor_amount' => round($laborAmount, 2),
-                    'labor_tax_rate' => round($laborTaxRate, 2),
-                    'labor_tax_amount' => round($laborTaxAmount, 2),
+	                    'tax_amount' => Decimal::round($taxAmount),
+	                    'labor_amount' => Decimal::round($laborAmount),
+                    'labor_tax_rate' => Decimal::round($laborTaxRate),
+                    'labor_tax_amount' => Decimal::round($laborTaxAmount),
                     'total' => $total,
                     'paid_amount' => $paidAmount,
                     'status' => $status,
@@ -788,8 +795,8 @@ class Invoice extends Model
                         'factor_to_base' => $item['factor_to_base'],
                         'quantity_base' => $item['quantity_base'],
                         'stock_movement_id' => $item['stock_movement_id'] ?? null,
-                        'cogs_amount' => round((float) ($item['cogs_amount'] ?? 0), 2),
-                        'margin_amount' => round((float) ($item['margin_amount'] ?? 0), 2),
+                        'cogs_amount' => Decimal::round($item['cogs_amount'] ?? 0),
+                        'margin_amount' => Decimal::round($item['margin_amount'] ?? 0),
                         'unit_price' => $item['unit_price'],
                         'tax_rate' => $item['tax_rate'],
                         'subtotal' => $item['subtotal'],
@@ -823,9 +830,9 @@ class Invoice extends Model
             return false;
         }
 
-        $paidAmount = round((float) ($invoice['paid_amount'] ?? 0), 2);
-        $total = round((float) ($invoice['total'] ?? 0), 2);
-        $newStatus = $paidAmount >= ($total - 0.009) ? 'paid' : 'sent';
+        $paidAmount = Decimal::round($invoice['paid_amount'] ?? 0);
+        $total = Decimal::round($invoice['total'] ?? 0);
+        $newStatus = Decimal::gte($paidAmount, Decimal::sub($total, '0.009')) ? 'paid' : 'sent';
 
         $this->db->beginTransaction();
         try {
@@ -849,8 +856,8 @@ class Invoice extends Model
                          WHERE id = :id AND invoice_id = :invoice_id',
                         [
                             'stock_movement_id' => (int) ($item['stock_movement_id'] ?? 0) ?: null,
-                            'cogs_amount' => round((float) ($item['cogs_amount'] ?? 0), 2),
-                            'margin_amount' => round((float) ($item['margin_amount'] ?? 0), 2),
+                            'cogs_amount' => Decimal::round($item['cogs_amount'] ?? 0),
+                            'margin_amount' => Decimal::round($item['margin_amount'] ?? 0),
                             'id' => $itemId,
                             'invoice_id' => $invoiceId,
                         ]
@@ -922,8 +929,8 @@ class Invoice extends Model
 
         $items = is_array($invoice['items'] ?? null) ? $invoice['items'] : [];
         $invoiceType = $this->normalizeInvoiceType((string) ($invoice['invoice_type'] ?? 'product'));
-        $total = round((float) ($invoice['total'] ?? 0), 2);
-        if ($total <= 0) {
+        $total = Decimal::round($invoice['total'] ?? 0);
+        if (Decimal::lte($total, '0')) {
             throw new \InvalidArgumentException('Facture invalide (total <= 0).');
         }
 
@@ -972,8 +979,8 @@ class Invoice extends Model
                          WHERE id = :id AND invoice_id = :invoice_id',
                         [
                             'stock_movement_id' => (int) ($item['stock_movement_id'] ?? 0) ?: null,
-                            'cogs_amount' => round((float) ($item['cogs_amount'] ?? 0), 2),
-                            'margin_amount' => round((float) ($item['margin_amount'] ?? 0), 2),
+                            'cogs_amount' => Decimal::round($item['cogs_amount'] ?? 0),
+                            'margin_amount' => Decimal::round($item['margin_amount'] ?? 0),
                             'id' => $itemId,
                             'invoice_id' => $invoiceId,
                         ]
@@ -1007,7 +1014,7 @@ class Invoice extends Model
             return false;
         }
 
-        $previousPaidAmount = round((float) ($invoice['paid_amount'] ?? 0), 2);
+        $previousPaidAmount = Decimal::round($invoice['paid_amount'] ?? 0);
         $cancellationDate = date('Y-m-d');
         $invoiceNumber = (string) ($invoice['invoice_number'] ?? '');
         $allocations = $this->db->fetchAll(
@@ -1026,8 +1033,8 @@ class Invoice extends Model
         try {
             foreach ($allocations as $allocation) {
                 $transactionId = (int) ($allocation['transaction_id'] ?? 0);
-                $refundAmount = round((float) ($allocation['amount'] ?? 0), 2);
-                if ($transactionId <= 0 || $refundAmount <= 0) {
+                $refundAmount = Decimal::round($allocation['amount'] ?? 0);
+                if ($transactionId <= 0 || Decimal::lte($refundAmount, '0')) {
                     continue;
                 }
 
@@ -1114,8 +1121,8 @@ class Invoice extends Model
         }
 
         $status = (string) ($invoice['status'] ?? '');
-        $paidAmount = round((float) ($invoice['paid_amount'] ?? 0), 2);
-        if ($status !== 'draft' || $paidAmount > 0) {
+        $paidAmount = Decimal::round($invoice['paid_amount'] ?? 0);
+        if ($status !== 'draft' || Decimal::gt($paidAmount, '0')) {
             return false;
         }
 
@@ -1148,7 +1155,7 @@ class Invoice extends Model
         return true;
     }
 
-    public function registerPayment(int $companyId, int $invoiceId, float $amount, ?string $paymentDate = null): bool
+    public function registerPayment(int $companyId, int $invoiceId, mixed $amount, ?string $paymentDate = null): bool
     {
         $invoice = $this->findByIdForCompany($companyId, $invoiceId);
         if ($invoice === null) {
@@ -1164,15 +1171,15 @@ class Invoice extends Model
             return false;
         }
 
-        $amount = round($amount, 2);
-        if ($amount <= 0) {
+        $amount = Decimal::round($amount);
+        if (Decimal::lte($amount, '0')) {
             return false;
         }
 
-        $currentPaid = round((float) ($invoice['paid_amount'] ?? 0), 2);
-        $total = round((float) ($invoice['total'] ?? 0), 2);
-        $newPaid = round(min($total, $currentPaid + $amount), 2);
-        $isFullyPaid = ($newPaid + 0.0001) >= $total;
+        $currentPaid = Decimal::round($invoice['paid_amount'] ?? 0);
+        $total = Decimal::round($invoice['total'] ?? 0);
+        $newPaid = Decimal::round(Decimal::min($total, Decimal::add($currentPaid, $amount)));
+        $isFullyPaid = Decimal::gte(Decimal::add($newPaid, '0.0001'), $total);
         if ($isFullyPaid) {
             $newStatus = 'paid';
         } else {
@@ -1280,30 +1287,31 @@ class Invoice extends Model
         $parsed = $this->parseInvoiceItemsFromPayload($companyId, $payload, $invoiceType);
         $items = $parsed['items'];
         $labor = $this->parseLaborFromPayload($payload);
-        $laborAmount = (float) $labor['amount'];
-        $laborTaxRate = (float) $labor['tax_rate'];
-        $laborTaxAmount = (float) $labor['tax_amount'];
+        $laborAmount = $labor['amount'];
+        $laborTaxRate = $labor['tax_rate'];
+        $laborTaxAmount = $labor['tax_amount'];
 
-        $subtotal = (float) $parsed['subtotal'] + $laborAmount;
-        $taxAmount = (float) $parsed['tax_amount'] + $laborTaxAmount;
+        $subtotal = Decimal::add($parsed['subtotal'], $laborAmount);
+        $taxAmount = Decimal::add($parsed['tax_amount'], $laborTaxAmount);
         $this->assertStockAvailabilityForItems($companyId, $items, $invoiceType);
 
         $discountType = trim((string) ($payload['discount_type'] ?? 'percent'));
-        $discountRaw = round((float) ($payload['discount_value'] ?? 0), 2);
-        $gross = $subtotal + $taxAmount;
+        $discountRaw = Decimal::round($payload['discount_value'] ?? 0);
+        $gross = Decimal::add($subtotal, $taxAmount);
 
-        $discount = $discountRaw;
         if ($discountType === 'percent') {
-            $discount = $gross * ($discountRaw / 100);
+            $discount = Decimal::mul($gross, Decimal::div($discountRaw, 100, 4));
+        } else {
+            $discount = $discountRaw;
         }
-        $discount = max(0, min($discount, $gross));
+        $discount = Decimal::max('0', Decimal::min($discount, $gross));
 
-        $total = round($gross - $discount, 2);
-        $deposit = max(0, round((float) ($payload['deposit_value'] ?? 0), 2));
-        $paidAmount = min($deposit, $total);
+        $total = Decimal::round(Decimal::sub($gross, $discount));
+        $deposit = Decimal::round(Decimal::max('0', Decimal::round($payload['deposit_value'] ?? 0)));
+        $paidAmount = Decimal::min($deposit, $total);
         if ($documentType === 'proforma') {
-            $paidAmount = 0.0;
-            $deposit = 0.0;
+            $paidAmount = '0';
+            $deposit = '0';
             $status = 'draft';
         } elseif ($clientType === 'anonymous') {
             $paidAmount = $total;
@@ -1314,10 +1322,10 @@ class Invoice extends Model
             $deposit = $total;
             $status = 'paid';
         } elseif ($status !== 'draft') {
-            $status = $paidAmount >= ($total - 0.009) ? 'paid' : 'sent';
+            $status = Decimal::gte($paidAmount, Decimal::sub($total, '0.009')) ? 'paid' : 'sent';
         }
-        $remaining = max($total - $paidAmount, 0);
-        if ($documentType !== 'proforma' && ($clientType === 'anonymous' || $status === 'paid' || $remaining <= 0.009)) {
+        $remaining = Decimal::max(Decimal::sub($total, $paidAmount), '0');
+        if ($documentType !== 'proforma' && ($clientType === 'anonymous' || $status === 'paid' || Decimal::lte($remaining, '0.009'))) {
             $dueDate = $invoiceDate;
         }
 
@@ -1339,7 +1347,7 @@ class Invoice extends Model
             throw new \InvalidArgumentException('Ce numero facture existe deja.');
         }
 
-        $averageTaxRate = $subtotal > 0 ? round(($taxAmount / $subtotal) * 100, 2) : 0;
+        $averageTaxRate = Decimal::gt($subtotal, '0') ? Decimal::round(Decimal::mul(Decimal::div($taxAmount, $subtotal, 4), '100')) : '0';
         $fiscalPeriodId = (new FiscalPeriod($this->db))->resolvePeriodIdForDate($companyId, (string) $invoiceDate);
         $issuer = $this->getIssuerSnapshot($companyId);
 
@@ -1360,12 +1368,12 @@ class Invoice extends Model
                     'customer_tax_id' => $customerTaxId !== '' ? $customerTaxId : null,
                     'customer_address' => $customerAddress !== '' ? $customerAddress : null,
                     'customer_description' => $customerDescription !== '' ? $customerDescription : null,
-                    'subtotal' => round($subtotal, 2),
+                    'subtotal' => Decimal::round($subtotal),
                     'tax_rate' => $averageTaxRate,
-                    'tax_amount' => round($taxAmount, 2),
-                    'labor_amount' => round($laborAmount, 2),
-                    'labor_tax_rate' => round($laborTaxRate, 2),
-                    'labor_tax_amount' => round($laborTaxAmount, 2),
+                    'tax_amount' => Decimal::round($taxAmount),
+                    'labor_amount' => Decimal::round($laborAmount),
+                    'labor_tax_rate' => Decimal::round($laborTaxRate),
+                    'labor_tax_amount' => Decimal::round($laborTaxAmount),
                     'total' => $total,
                     'paid_amount' => $paidAmount,
                     'status' => $status,
@@ -1399,8 +1407,8 @@ class Invoice extends Model
                         'factor_to_base' => $item['factor_to_base'],
                         'quantity_base' => $item['quantity_base'],
                         'stock_movement_id' => $item['stock_movement_id'] ?? null,
-                        'cogs_amount' => round((float) ($item['cogs_amount'] ?? 0), 2),
-                        'margin_amount' => round((float) ($item['margin_amount'] ?? 0), 2),
+                        'cogs_amount' => Decimal::round($item['cogs_amount'] ?? 0),
+                        'margin_amount' => Decimal::round($item['margin_amount'] ?? 0),
                         'unit_price' => $item['unit_price'],
                         'tax_rate' => $item['tax_rate'],
                         'subtotal' => $item['subtotal'],
@@ -1458,7 +1466,7 @@ class Invoice extends Model
                 continue;
             }
             $rowStatus = (string) ($row['status'] ?? '');
-            $rowPaid = (float) ($row['paid_amount'] ?? 0);
+            $rowPaid = $row['paid_amount'] ?? '0';
             if (!in_array($rowStatus, ['draft', 'sent', 'overdue', 'paid'], true)) {
                 throw new \InvalidArgumentException('Factures non eligibles a la fusion.');
             }
@@ -1530,16 +1538,16 @@ class Invoice extends Model
                 $productId = (int) ($item['product_id'] ?? 0);
                 $description = trim((string) ($item['description'] ?? ''));
                 $unitCode = strtolower(trim((string) ($item['unit_code'] ?? '')));
-                $unitPrice = round((float) ($item['unit_price'] ?? 0), 2);
-                $taxRate = round((float) ($item['tax_rate'] ?? 0), 2);
-                $factor = round((float) ($item['factor_to_base'] ?? 1), 6);
+                $unitPrice = Decimal::round($item['unit_price'] ?? 0);
+                $taxRate = Decimal::round($item['tax_rate'] ?? 0);
+                $factor = Decimal::round($item['factor_to_base'] ?? 1, 6);
                 $key = implode('|', [
                     $productId,
                     $description,
                     $unitCode,
-                    number_format($unitPrice, 2, '.', ''),
-                    number_format($taxRate, 2, '.', ''),
-                    number_format($factor, 6, '.', ''),
+                    Decimal::format($unitPrice),
+                    Decimal::format($taxRate),
+                    Decimal::format($factor, 6),
                 ]);
 
 	                if (!isset($mergedItems[$key])) {
@@ -1551,25 +1559,25 @@ class Invoice extends Model
 	                        'line_kind' => $lineKind,
 	                        'product_id' => $productId > 0 ? $productId : null,
 	                        'description' => $description,
-	                        'quantity' => 0.0,
+	                        'quantity' => '0',
 	                        'unit_code' => $unitCode !== '' ? $unitCode : null,
-                        'factor_to_base' => $factor > 0 ? $factor : 1.0,
-                        'quantity_base' => 0.0,
+                        'factor_to_base' => $factor,
+                        'quantity_base' => '0',
                         'stock_movement_id' => null,
-                        'cogs_amount' => 0.0,
-                        'margin_amount' => 0.0,
+                        'cogs_amount' => '0',
+                        'margin_amount' => '0',
                         'unit_price' => $unitPrice,
                         'tax_rate' => $taxRate,
-                        'subtotal' => 0.0,
-                        'tax_amount' => 0.0,
-                        'total' => 0.0,
+                        'subtotal' => '0',
+                        'tax_amount' => '0',
+                        'total' => '0',
                     ];
                 }
 
-                $qty = round((float) ($item['quantity'] ?? 0), 2);
-                $qtyBase = round((float) ($item['quantity_base'] ?? ($qty * $factor)), 6);
-                $mergedItems[$key]['quantity'] = round($mergedItems[$key]['quantity'] + $qty, 2);
-                $mergedItems[$key]['quantity_base'] = round($mergedItems[$key]['quantity_base'] + $qtyBase, 6);
+                $qty = Decimal::round($item['quantity'] ?? 0);
+                $qtyBase = Decimal::round($item['quantity_base'] ?? Decimal::mul($qty, $factor, 6), 6);
+                $mergedItems[$key]['quantity'] = Decimal::round(Decimal::add($mergedItems[$key]['quantity'], $qty));
+                $mergedItems[$key]['quantity_base'] = Decimal::round(Decimal::add($mergedItems[$key]['quantity_base'], $qtyBase, 6), 6);
             }
         }
 
@@ -1579,45 +1587,45 @@ class Invoice extends Model
 
         $items = array_values($mergedItems);
         $this->assertStockAvailabilityForItems($companyId, $items, $invoiceType);
-        $subtotal = 0.0;
-        $taxAmount = 0.0;
-        $mergedLaborAmount = 0.0;
-        $mergedLaborTaxAmount = 0.0;
-        $mergedPaidAmount = 0.0;
+        $subtotal = '0';
+        $taxAmount = '0';
+        $mergedLaborAmount = '0';
+        $mergedLaborTaxAmount = '0';
+        $mergedPaidAmount = '0';
         foreach ($sorted as $row) {
-            $mergedPaidAmount += (float) ($row['paid_amount'] ?? 0);
-            $mergedLaborAmount += (float) ($row['labor_amount'] ?? 0);
-            $mergedLaborTaxAmount += (float) ($row['labor_tax_amount'] ?? 0);
+            $mergedPaidAmount = Decimal::add($mergedPaidAmount, $row['paid_amount'] ?? 0);
+            $mergedLaborAmount = Decimal::add($mergedLaborAmount, $row['labor_amount'] ?? 0);
+            $mergedLaborTaxAmount = Decimal::add($mergedLaborTaxAmount, $row['labor_tax_amount'] ?? 0);
         }
-        $mergedPaidAmount = round(max(0, $mergedPaidAmount), 2);
-        $mergedLaborAmount = round(max(0, $mergedLaborAmount), 2);
-        $mergedLaborTaxAmount = round(max(0, $mergedLaborTaxAmount), 2);
-        $mergedLaborTaxRate = $mergedLaborAmount > 0 ? round(($mergedLaborTaxAmount / $mergedLaborAmount) * 100, 2) : 0.0;
+        $mergedPaidAmount = Decimal::round(Decimal::max('0', $mergedPaidAmount));
+        $mergedLaborAmount = Decimal::round(Decimal::max('0', $mergedLaborAmount));
+        $mergedLaborTaxAmount = Decimal::round(Decimal::max('0', $mergedLaborTaxAmount));
+        $mergedLaborTaxRate = Decimal::gt($mergedLaborAmount, '0') ? Decimal::round(Decimal::mul(Decimal::div($mergedLaborTaxAmount, $mergedLaborAmount, 4), '100')) : '0';
         foreach ($items as $index => $item) {
-            $lineSubtotal = round((float) ($item['quantity'] ?? 0) * (float) ($item['unit_price'] ?? 0), 2);
-            $lineTax = round($lineSubtotal * ((float) ($item['tax_rate'] ?? 0) / 100), 2);
-            $lineTotal = round($lineSubtotal + $lineTax, 2);
-            $subtotal += $lineSubtotal;
-            $taxAmount += $lineTax;
+            $lineSubtotal = Decimal::round(Decimal::mul($item['quantity'] ?? 0, $item['unit_price'] ?? 0));
+            $lineTax = Decimal::round(Decimal::mul($lineSubtotal, Decimal::div($item['tax_rate'] ?? 0, 100, 4)));
+            $lineTotal = Decimal::round(Decimal::add($lineSubtotal, $lineTax));
+            $subtotal = Decimal::add($subtotal, $lineSubtotal);
+            $taxAmount = Decimal::add($taxAmount, $lineTax);
             $items[$index]['subtotal'] = $lineSubtotal;
             $items[$index]['tax_amount'] = $lineTax;
             $items[$index]['total'] = $lineTotal;
             $items[$index]['margin_amount'] = $lineSubtotal;
         }
 
-        $subtotal = round($subtotal + $mergedLaborAmount, 2);
-        $taxAmount = round($taxAmount + $mergedLaborTaxAmount, 2);
-        $total = round($subtotal + $taxAmount, 2);
+        $subtotal = Decimal::round(Decimal::add($subtotal, $mergedLaborAmount));
+        $taxAmount = Decimal::round(Decimal::add($taxAmount, $mergedLaborTaxAmount));
+        $total = Decimal::round(Decimal::add($subtotal, $taxAmount));
         if ($documentType === 'proforma') {
-            $mergedPaidAmount = 0.0;
+            $mergedPaidAmount = '0';
         } else {
-            $mergedPaidAmount = min($mergedPaidAmount, $total);
+            $mergedPaidAmount = Decimal::min($mergedPaidAmount, $total);
         }
         $mergedStatus = 'draft';
-        if ($documentType !== 'proforma' && $mergedPaidAmount > 0) {
-            $mergedStatus = $mergedPaidAmount >= $total ? 'paid' : 'sent';
+        if ($documentType !== 'proforma' && Decimal::gt($mergedPaidAmount, '0')) {
+            $mergedStatus = Decimal::gte($mergedPaidAmount, $total) ? 'paid' : 'sent';
         }
-        $averageTaxRate = $subtotal > 0 ? round(($taxAmount / $subtotal) * 100, 2) : 0.0;
+        $averageTaxRate = Decimal::gt($subtotal, '0') ? Decimal::round(Decimal::mul(Decimal::div($taxAmount, $subtotal, 4), '100')) : '0';
         $fiscalPeriodId = (new FiscalPeriod($this->db))->resolvePeriodIdForDate($companyId, $minInvoiceDate);
         $issuer = $this->getIssuerSnapshot($companyId);
         $invoiceNumber = $this->generateNextNumber($companyId, $documentType);
@@ -1701,8 +1709,8 @@ class Invoice extends Model
                         'factor_to_base' => $item['factor_to_base'],
                         'quantity_base' => $item['quantity_base'],
                         'stock_movement_id' => $item['stock_movement_id'] ?? null,
-                        'cogs_amount' => round((float) ($item['cogs_amount'] ?? 0), 2),
-                        'margin_amount' => round((float) ($item['margin_amount'] ?? 0), 2),
+                        'cogs_amount' => Decimal::round($item['cogs_amount'] ?? 0),
+                        'margin_amount' => Decimal::round($item['margin_amount'] ?? 0),
                         'unit_price' => $item['unit_price'],
                         'tax_rate' => $item['tax_rate'],
                         'subtotal' => $item['subtotal'],
@@ -1852,9 +1860,9 @@ class Invoice extends Model
             $unitMap = $this->loadProductUnitConversions($companyId, array_keys($catalog));
         }
 
-        $subtotalRaw = 0.0;
-        $taxAmount = 0.0;
-        $vatBaseRaw = 0.0;
+        $subtotalRaw = '0';
+        $taxAmount = '0';
+        $vatBaseRaw = '0';
         $vatRate = null;
         $items = [];
 
@@ -1865,8 +1873,8 @@ class Invoice extends Model
             }
 
             if ($kind === 'vat') {
-                $candidateRate = round((float) $lineTaxes[$i], 2);
-                if ($candidateRate < 0) {
+                $candidateRate = Decimal::round($lineTaxes[$i]);
+                if (Decimal::lt($candidateRate, '0')) {
                     throw new \InvalidArgumentException('Le taux TVA est invalide.');
                 }
                 if ($vatRate === null) {
@@ -1876,12 +1884,12 @@ class Invoice extends Model
             }
 
             $isOther = $kind === 'other';
-            $qty = round((float) $lineQty[$i], 6);
-            $price = round((float) $linePrices[$i], 2);
+            $qty = Decimal::round($lineQty[$i] ?? 0, 6);
+            $price = Decimal::round($linePrices[$i] ?? 0);
             $productId = null;
             $description = trim((string) ($lineDescriptions[$i] ?? ''));
             $unitCode = null;
-            $factorToBase = 1.0;
+            $factorToBase = '1';
             $quantityBase = null;
 
             if ($invoiceType === 'product') {
@@ -1898,31 +1906,31 @@ class Invoice extends Model
                     if ($selectedUnitCode === '') {
                         $selectedUnitCode = strtolower(trim((string) ($product['unit'] ?? 'unite')));
                     }
-                    $factorToBase = (float) ($unitMap[$productId][$selectedUnitCode] ?? 0);
-                    if ($factorToBase <= 0) {
+                    $factorToBase = Decimal::round($unitMap[$productId][$selectedUnitCode] ?? 0, 6);
+                    if (Decimal::lte($factorToBase, '0')) {
                         throw new \InvalidArgumentException('Unite invalide pour le produit "' . (string) ($product['name'] ?? '') . '".');
                     }
                     $unitCode = $selectedUnitCode;
-                    $quantityBase = round($qty * $factorToBase, 6);
+                    $quantityBase = Decimal::round(Decimal::mul($qty, $factorToBase, 6), 6);
                     $description = (string) ($product['name'] ?? '');
                 } else {
                     $productId = null;
                     $unitCode = null;
-                    $factorToBase = 1.0;
+                    $factorToBase = '1';
                     $quantityBase = null;
                 }
             }
 
-            if ($description === '' || $qty <= 0 || $price < 0) {
+            if ($description === '' || Decimal::lte($qty, '0') || Decimal::lt($price, '0')) {
                 throw new \InvalidArgumentException('Une ligne de facture contient des valeurs invalides.');
             }
 
-            $lineSubtotal = $qty * $price;
-            $lineSubtotalRounded = round($lineSubtotal, 2);
+            $lineSubtotal = Decimal::mul($qty, $price, 4);
+            $lineSubtotalRounded = Decimal::round($lineSubtotal);
             $lineTotal = $lineSubtotalRounded;
-            $subtotalRaw += $lineSubtotal;
+            $subtotalRaw = Decimal::add($subtotalRaw, $lineSubtotal, 4);
             if (!$isOther) {
-                $vatBaseRaw += $lineSubtotal;
+                $vatBaseRaw = Decimal::add($vatBaseRaw, $lineSubtotal, 4);
             }
 
             $items[] = [
@@ -1931,36 +1939,36 @@ class Invoice extends Model
                 'description' => $description,
                 'quantity' => $qty,
                 'unit_code' => $unitCode,
-                'factor_to_base' => round($factorToBase, 6),
+                'factor_to_base' => Decimal::round($factorToBase, 6),
                 'quantity_base' => $quantityBase,
                 'stock_movement_id' => null,
-                'cogs_amount' => 0.0,
+                'cogs_amount' => '0',
                 'margin_amount' => $lineSubtotalRounded,
                 'unit_price' => $price,
-                'tax_rate' => 0.0,
+                'tax_rate' => '0',
                 'subtotal' => $lineSubtotalRounded,
-                'tax_amount' => 0.0,
+                'tax_amount' => '0',
                 'total' => $lineTotal,
             ];
         }
 
         if ($vatRate !== null) {
-            $vatLineTax = $vatRate > 0.0 ? round($vatBaseRaw * ($vatRate / 100), 2) : 0.0;
-            $taxAmount += $vatLineTax;
+            $vatLineTax = Decimal::gt($vatRate, '0') ? Decimal::round(Decimal::mul($vatBaseRaw, Decimal::div($vatRate, 100, 4))) : '0';
+            $taxAmount = Decimal::add($taxAmount, $vatLineTax);
             $items[] = [
                 'line_kind' => 'vat',
                 'product_id' => null,
                 'description' => 'TVA',
-                'quantity' => 1.0,
+                'quantity' => '1',
                 'unit_code' => null,
-                'factor_to_base' => 1.0,
+                'factor_to_base' => '1',
                 'quantity_base' => null,
                 'stock_movement_id' => null,
-                'cogs_amount' => 0.0,
-                'margin_amount' => 0.0,
-                'unit_price' => 0.0,
-                'tax_rate' => round($vatRate, 2),
-                'subtotal' => 0.0,
+                'cogs_amount' => '0',
+                'margin_amount' => '0',
+                'unit_price' => '0',
+                'tax_rate' => Decimal::round($vatRate),
+                'subtotal' => '0',
                 'tax_amount' => $vatLineTax,
                 'total' => $vatLineTax,
             ];
@@ -1968,21 +1976,21 @@ class Invoice extends Model
 
         return [
             'items' => $items,
-            'subtotal' => round($subtotalRaw, 2),
-            'tax_amount' => round($taxAmount, 2),
+            'subtotal' => Decimal::round($subtotalRaw),
+            'tax_amount' => Decimal::round($taxAmount),
         ];
     }
 
     private function parseLaborFromPayload(array $payload): array
     {
-        $amount = round((float) ($payload['labor_amount'] ?? 0), 2);
-        $taxRate = round((float) ($payload['labor_tax_rate'] ?? 0), 2);
+        $amount = Decimal::round($payload['labor_amount'] ?? 0);
+        $taxRate = Decimal::round($payload['labor_tax_rate'] ?? 0);
 
-        if ($amount < 0 || $taxRate < 0) {
-            throw new \InvalidArgumentException('La main d’oeuvre est invalide.');
+        if (Decimal::lt($amount, '0') || Decimal::lt($taxRate, '0')) {
+            throw new \InvalidArgumentException('La main d\'oeuvre est invalide.');
         }
 
-        $taxAmount = round($amount * ($taxRate / 100), 2);
+        $taxAmount = Decimal::round(Decimal::mul($amount, Decimal::div($taxRate, 100, 4)));
 
         return [
             'amount' => $amount,
@@ -1996,9 +2004,9 @@ class Invoice extends Model
         $productModel = new Product($this->db);
         foreach ($items as $index => $item) {
             $productId = (int) ($item['product_id'] ?? 0);
-            $qty = round((float) ($item['quantity'] ?? 0), 6);
+            $qty = Decimal::round($item['quantity'] ?? 0, 6);
             $unitCode = strtolower(trim((string) ($item['unit_code'] ?? '')));
-            if ($productId <= 0 || $qty <= 0) {
+            if ($productId <= 0 || Decimal::lte($qty, '0', 6)) {
                 continue;
             }
 
@@ -2012,10 +2020,10 @@ class Invoice extends Model
             ]);
 
             $cogsAmount = $this->calculateCogsForMovement($movementId);
-            $subtotal = round((float) ($item['subtotal'] ?? 0), 2);
+            $subtotal = Decimal::round($item['subtotal'] ?? 0);
             $items[$index]['stock_movement_id'] = $movementId;
             $items[$index]['cogs_amount'] = $cogsAmount;
-            $items[$index]['margin_amount'] = round($subtotal - $cogsAmount, 2);
+            $items[$index]['margin_amount'] = Decimal::round(Decimal::sub($subtotal, $cogsAmount));
         }
     }
 
@@ -2028,11 +2036,11 @@ class Invoice extends Model
         $requiredByProduct = [];
         foreach ($items as $item) {
             $productId = (int) ($item['product_id'] ?? 0);
-            $quantityBase = round((float) ($item['quantity_base'] ?? 0), 6);
-            if ($productId <= 0 || $quantityBase <= 0) {
+            $quantityBase = Decimal::round($item['quantity_base'] ?? 0, 6);
+            if ($productId <= 0 || Decimal::lte($quantityBase, '0', 6)) {
                 continue;
             }
-            $requiredByProduct[$productId] = round(($requiredByProduct[$productId] ?? 0) + $quantityBase, 6);
+            $requiredByProduct[$productId] = Decimal::round(Decimal::add($requiredByProduct[$productId] ?? '0', $quantityBase, 6), 6);
         }
 
         if ($requiredByProduct === []) {
@@ -2046,14 +2054,14 @@ class Invoice extends Model
                 throw new \InvalidArgumentException('Un produit selectionne est introuvable en stock.');
             }
 
-            $available = round((float) ($product['quantity'] ?? 0), 6);
-            if ($available < $requiredBase) {
+            $available = Decimal::round($product['quantity'] ?? 0, 6);
+            if (Decimal::lt($available, $requiredBase, 6)) {
                 $productName = trim((string) ($product['name'] ?? 'Produit'));
                 throw new \InvalidArgumentException(
                     'Rupture de stock: "' . $productName . '" disponible '
-                    . number_format(max(0, $available), 2, '.', '')
+                    . Decimal::format(Decimal::max('0', $available))
                     . ', demande '
-                    . number_format($requiredBase, 2, '.', '')
+                    . Decimal::format($requiredBase)
                     . '.'
                 );
             }
@@ -2074,8 +2082,8 @@ class Invoice extends Model
 
         foreach ($items as $item) {
             $productId = (int) ($item['product_id'] ?? 0);
-            $qtyBase = round((float) ($item['quantity_base'] ?? 0), 6);
-            $qty = round((float) ($item['quantity'] ?? 0), 6);
+            $qtyBase = Decimal::round($item['quantity_base'] ?? 0, 6);
+            $qty = Decimal::round($item['quantity'] ?? 0, 6);
             $unitCode = strtolower(trim((string) ($item['unit_code'] ?? '')));
             $product = $catalog[$productId] ?? null;
 
@@ -2083,7 +2091,7 @@ class Invoice extends Model
                 continue;
             }
 
-            if ($qtyBase > 0) {
+            if (Decimal::gt($qtyBase, '0', 6)) {
                 $unitCode = strtolower(trim((string) ($product['unit'] ?? 'unite')));
                 $qty = $qtyBase;
             } elseif ($qty <= 0) {
@@ -2106,11 +2114,11 @@ class Invoice extends Model
         $result = [];
         foreach ($items as $item) {
             $productId = (int) ($item['product_id'] ?? 0);
-            $qty = round((float) ($item['quantity'] ?? 0), 2);
-            if ($productId <= 0 || $qty <= 0) {
+            $qty = Decimal::round($item['quantity'] ?? 0);
+            if ($productId <= 0 || Decimal::lte($qty, '0')) {
                 continue;
             }
-            $result[$productId] = round(($result[$productId] ?? 0) + $qty, 2);
+            $result[$productId] = Decimal::round(Decimal::add($result[$productId] ?? '0', $qty));
         }
 
         return $result;
@@ -2198,8 +2206,8 @@ class Invoice extends Model
         foreach ($rows as $row) {
             $productId = (int) ($row['product_id'] ?? 0);
             $unitCode = strtolower(trim((string) ($row['unit_code'] ?? '')));
-            $factor = round((float) ($row['factor_to_base'] ?? 0), 6);
-            if ($productId <= 0 || $unitCode === '' || $factor <= 0) {
+            $factor = Decimal::round($row['factor_to_base'] ?? 0, 6);
+            if ($productId <= 0 || $unitCode === '' || Decimal::lte($factor, '0', 6)) {
                 continue;
             }
             $result[$productId][$unitCode] = $factor;
@@ -2208,10 +2216,10 @@ class Invoice extends Model
         return $result;
     }
 
-    private function calculateCogsForMovement(int $movementId): float
+    private function calculateCogsForMovement(int $movementId): string
     {
         if ($movementId <= 0) {
-            return 0.0;
+            return '0';
         }
 
         $row = $this->db->fetchOne(
@@ -2222,7 +2230,7 @@ class Invoice extends Model
             ['movement_id' => $movementId]
         );
 
-        return round((float) ($row['cogs'] ?? 0), 2);
+        return Decimal::round($row['cogs'] ?? 0);
     }
 
     private function appendStockMovement(
@@ -2251,7 +2259,7 @@ class Invoice extends Model
         );
     }
 
-    private function buildNotes(array $payload, string $discountType, float $discountValue, float $deposit, float $remaining): ?string
+    private function buildNotes(array $payload, string $discountType, string $discountValue, string $deposit, string $remaining): ?string
     {
         $chunks = [];
 
@@ -2270,13 +2278,13 @@ class Invoice extends Model
             $chunks[] = 'Paiement: ' . $paymentMethod;
         }
 
-        $discountValue = max(0, $discountValue);
-        if ($discountValue > 0) {
+        $discountValue = Decimal::max('0', $discountValue);
+        if (Decimal::gt($discountValue, '0')) {
             $chunks[] = sprintf('Remise: %s %s', $discountValue, $discountType === 'percent' ? '%' : 'fixe');
         }
 
-        if ($deposit > 0) {
-            $chunks[] = sprintf('Acompte: %.2f | Reste: %.2f', $deposit, $remaining);
+        if (Decimal::gt($deposit, '0')) {
+            $chunks[] = sprintf('Acompte: %s | Reste: %s', $deposit, $remaining);
         }
 
         if ($chunks === []) {
@@ -2391,10 +2399,10 @@ class Invoice extends Model
             'due_date' => (string) ($invoice['due_date'] ?? ''),
             'customer_name' => (string) ($invoice['customer_name'] ?? ''),
             'customer_phone' => (string) ($invoice['customer_phone'] ?? ''),
-            'subtotal' => round((float) ($invoice['subtotal'] ?? 0), 2),
-            'tax_amount' => round((float) ($invoice['tax_amount'] ?? 0), 2),
-            'total' => round((float) ($invoice['total'] ?? 0), 2),
-            'paid_amount' => round((float) ($invoice['paid_amount'] ?? 0), 2),
+            'subtotal' => Decimal::round($invoice['subtotal'] ?? 0),
+            'tax_amount' => Decimal::round($invoice['tax_amount'] ?? 0),
+            'total' => Decimal::round($invoice['total'] ?? 0),
+            'paid_amount' => Decimal::round($invoice['paid_amount'] ?? 0),
             'status' => (string) ($invoice['status'] ?? ''),
             'invoice_type' => (string) ($invoice['invoice_type'] ?? 'product'),
             'issuer_company_name' => (string) ($invoice['issuer_company_name'] ?? ''),
@@ -2420,23 +2428,23 @@ class Invoice extends Model
                     'name' => $name !== '' ? $name : 'Client',
                     'phone' => (string) ($row['customer_phone'] ?? ''),
                     'invoice_count' => 0,
-                    'total_amount' => 0.0,
-                    'total_paid' => 0.0,
+                    'total_amount' => '0',
+                    'total_paid' => '0',
                     'debt_count' => 0,
-                    'debt_total' => 0.0,
+                    'debt_total' => '0',
                     'is_regular' => false,
                 ];
             }
 
-            $total = round((float) ($row['total'] ?? 0), 2);
-            $paid = round((float) ($row['paid_amount'] ?? 0), 2);
-            $debt = round(max($total - $paid, 0), 2);
+            $total = Decimal::round($row['total'] ?? 0);
+            $paid = Decimal::round($row['paid_amount'] ?? 0);
+            $debt = Decimal::round(Decimal::max(Decimal::sub($total, $paid), '0'));
 
             $clients[$key]['invoice_count'] += 1;
-            $clients[$key]['total_amount'] += $total;
-            $clients[$key]['total_paid'] += $paid;
-            $clients[$key]['debt_total'] += $debt;
-            if ($debt > 0.009) {
+            $clients[$key]['total_amount'] = Decimal::add($clients[$key]['total_amount'], $total);
+            $clients[$key]['total_paid'] = Decimal::add($clients[$key]['total_paid'], $paid);
+            $clients[$key]['debt_total'] = Decimal::add($clients[$key]['debt_total'], $debt);
+            if (Decimal::gt($debt, '0.009')) {
                 $clients[$key]['debt_count'] += 1;
             }
 
@@ -2449,9 +2457,9 @@ class Invoice extends Model
         }
 
         foreach ($clients as &$client) {
-            $client['total_amount'] = round((float) ($client['total_amount'] ?? 0), 2);
-            $client['total_paid'] = round((float) ($client['total_paid'] ?? 0), 2);
-            $client['debt_total'] = round((float) ($client['debt_total'] ?? 0), 2);
+            $client['total_amount'] = Decimal::round($client['total_amount'] ?? 0);
+            $client['total_paid'] = Decimal::round($client['total_paid'] ?? 0);
+            $client['debt_total'] = Decimal::round($client['debt_total'] ?? 0);
             $client['is_regular'] = (int) ($client['invoice_count'] ?? 0) >= 2;
             $client['label'] = $this->buildClientLabel(
                 (string) ($client['name'] ?? ''),
@@ -2461,10 +2469,10 @@ class Invoice extends Model
         unset($client);
 
         usort($clients, static function (array $left, array $right): int {
-            $leftDebt = (float) ($left['debt_total'] ?? 0);
-            $rightDebt = (float) ($right['debt_total'] ?? 0);
-            if ($leftDebt !== $rightDebt) {
-                return $rightDebt <=> $leftDebt;
+            $leftDebt = $left['debt_total'] ?? '0';
+            $rightDebt = $right['debt_total'] ?? '0';
+            if (!Decimal::eq($leftDebt, $rightDebt)) {
+                return Decimal::gt($rightDebt, $leftDebt) ? 1 : -1;
             }
 
             return ((int) ($right['invoice_count'] ?? 0)) <=> ((int) ($left['invoice_count'] ?? 0));

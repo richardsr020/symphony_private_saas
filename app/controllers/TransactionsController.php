@@ -56,17 +56,17 @@ class TransactionsController extends Controller
         $transactions = $pagination['rows'];
 
         $summary = [
-            'total_debit' => 0.0,
-            'total_credit' => 0.0,
+            'total_debit' => '0',
+            'total_credit' => '0',
             'total_count' => (int) ($pagination['total'] ?? count($transactions)),
         ];
 
         foreach ($transactions as $transaction) {
-            $summary['total_debit'] += (float) ($transaction['debit_total'] ?? 0);
-            $summary['total_credit'] += (float) ($transaction['credit_total'] ?? 0);
+            $summary['total_debit'] = Decimal::add($summary['total_debit'], $transaction['debit_total'] ?? 0);
+            $summary['total_credit'] = Decimal::add($summary['total_credit'], $transaction['credit_total'] ?? 0);
         }
 
-        $summary['balance'] = $summary['total_debit'] - $summary['total_credit'];
+        $summary['balance'] = Decimal::sub($summary['total_debit'], $summary['total_credit']);
 
         $editId = isset($_GET['edit']) ? (int) $_GET['edit'] : 0;
         $editingTransaction = null;
@@ -457,8 +457,8 @@ class TransactionsController extends Controller
         $totalDebit = 0.0;
         $totalCredit = 0.0;
         foreach ($entries as $entry) {
-            $totalDebit += (float) ($entry['debit'] ?? 0);
-            $totalCredit += (float) ($entry['credit'] ?? 0);
+            $totalDebit = Decimal::add($totalDebit, $entry['debit'] ?? 0);
+            $totalCredit = Decimal::add($totalCredit, $entry['credit'] ?? 0);
         }
 
         $type = (string) ($transaction['type'] ?? '');
@@ -472,7 +472,7 @@ class TransactionsController extends Controller
             'type' => $type,
             'description' => (string) ($transaction['description'] ?? ''),
             'created_by_name' => (string) ($transaction['created_by_name'] ?? ''),
-            'total_amount' => round($totalAmount, 2),
+            'total_amount' => (float) Decimal::round($totalAmount),
             'entries' => $entries,
         ];
     }

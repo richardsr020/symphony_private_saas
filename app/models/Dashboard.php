@@ -282,14 +282,14 @@ class Dashboard extends Model
             ]
         );
 
-        $cashFromInvoices = (float) ($cashRow['total_paid'] ?? 0);
-        $cashFromTransactions = (float) ($cashTransactionsRow['income_total'] ?? 0) - (float) ($cashTransactionsRow['expense_total'] ?? 0);
-        $revenueFromInvoices = (float) ($monthRevenueRow['amount'] ?? 0);
-        $revenueFromOccasional = (float) ($monthOccasionalIncomeRow['amount'] ?? 0);
-        $expensesFromTransactions = (float) ($monthExpenseRow['amount'] ?? 0);
-        $vatFromInvoices = (float) ($vatDueRow['amount'] ?? 0);
-        $vatPaid = (float) ($vatPaidRow['amount'] ?? 0);
-        $vatDue = max($vatFromInvoices - $vatPaid, 0);
+        $cashFromInvoices = $cashRow['total_paid'] ?? 0;
+        $cashFromTransactions = Decimal::sub($cashTransactionsRow['income_total'] ?? 0, $cashTransactionsRow['expense_total'] ?? 0);
+        $revenueFromInvoices = $monthRevenueRow['amount'] ?? 0;
+        $revenueFromOccasional = $monthOccasionalIncomeRow['amount'] ?? 0;
+        $expensesFromTransactions = $monthExpenseRow['amount'] ?? 0;
+        $vatFromInvoices = $vatDueRow['amount'] ?? 0;
+        $vatPaid = $vatPaidRow['amount'] ?? 0;
+        $vatDue = Decimal::max(Decimal::sub($vatFromInvoices, $vatPaid), '0');
 
 	        $periodDebtRow = $this->db->fetchOne(
 	            'SELECT COALESCE(COUNT(*), 0) AS count, COALESCE(SUM(total - paid_amount), 0) AS amount
@@ -310,7 +310,7 @@ class Dashboard extends Model
         );
 
         $periodSalesWithDebtCount = (int) ($periodDebtRow['count'] ?? 0);
-        $periodDebtAmount = (float) ($periodDebtRow['amount'] ?? 0);
+        $periodDebtAmount = $periodDebtRow['amount'] ?? 0;
 
         $today = date('Y-m-d');
 	        $dailyPaidRow = $this->db->fetchOne(
@@ -395,37 +395,37 @@ class Dashboard extends Model
 	            ]
 	        );
 
-        $dailySalesTotal = (float) ($dailyTotalRow['amount'] ?? 0);
-        $dailyDebtAmount = (float) ($dailyDebtAmountRow['amount'] ?? 0);
-        $dailySalesCollected = max(0, $dailySalesTotal - $dailyDebtAmount);
+        $dailySalesTotal = $dailyTotalRow['amount'] ?? 0;
+        $dailyDebtAmount = $dailyDebtAmountRow['amount'] ?? 0;
+        $dailySalesCollected = Decimal::max(Decimal::sub($dailySalesTotal, $dailyDebtAmount), '0');
         $dailySalesWithDebt = (int) ($dailyDebtInvoiceCountRow['amount'] ?? 0);
 
-        $cash = $cashFromInvoices + $cashFromTransactions;
-        $revenue = $revenueFromInvoices + $revenueFromOccasional;
+        $cash = Decimal::add($cashFromInvoices, $cashFromTransactions);
+        $revenue = Decimal::add($revenueFromInvoices, $revenueFromOccasional);
         $expenses = $expensesFromTransactions;
-        $prevRevenue = (float) ($prevRevenueRow['amount'] ?? 0) + (float) ($prevOccasionalIncomeRow['amount'] ?? 0);
-        $prevExpenses = (float) ($prevExpenseRow['amount'] ?? 0);
+        $prevRevenue = Decimal::add($prevRevenueRow['amount'] ?? 0, $prevOccasionalIncomeRow['amount'] ?? 0);
+        $prevExpenses = $prevExpenseRow['amount'] ?? 0;
 
         return [
-            'cash' => $cash,
-            'revenue' => $revenue,
-            'expenses' => $expenses,
-            'vat_due' => $vatDue,
-            'cash_invoices' => $cashFromInvoices,
-            'cash_transactions' => $cashFromTransactions,
-            'revenue_invoices' => $revenueFromInvoices,
-            'revenue_occasional' => $revenueFromOccasional,
-            'expenses_transactions' => $expensesFromTransactions,
-            'vat_from_invoices' => $vatFromInvoices,
-            'vat_paid' => $vatPaid,
-            'daily_sales_collected' => $dailySalesCollected,
-            'daily_sales_total' => $dailySalesTotal,
+            'cash' => (float) Decimal::round($cash),
+            'revenue' => (float) Decimal::round($revenue),
+            'expenses' => (float) Decimal::round($expenses),
+            'vat_due' => (float) Decimal::round($vatDue),
+            'cash_invoices' => (float) Decimal::round($cashFromInvoices),
+            'cash_transactions' => (float) Decimal::round($cashFromTransactions),
+            'revenue_invoices' => (float) Decimal::round($revenueFromInvoices),
+            'revenue_occasional' => (float) Decimal::round($revenueFromOccasional),
+            'expenses_transactions' => (float) Decimal::round($expensesFromTransactions),
+            'vat_from_invoices' => (float) Decimal::round($vatFromInvoices),
+            'vat_paid' => (float) Decimal::round($vatPaid),
+            'daily_sales_collected' => (float) Decimal::round($dailySalesCollected),
+            'daily_sales_total' => (float) Decimal::round($dailySalesTotal),
             'daily_sales_with_debt_count' => $dailySalesWithDebt,
-            'daily_debt_amount' => $dailyDebtAmount,
+            'daily_debt_amount' => (float) Decimal::round($dailyDebtAmount),
             'period_sales_with_debt_count' => $periodSalesWithDebtCount,
-            'period_debt_amount' => $periodDebtAmount,
-            'revenue_trend' => $this->computeTrendPercent($revenue, $prevRevenue),
-            'expenses_trend' => $this->computeTrendPercent($expenses, $prevExpenses),
+            'period_debt_amount' => (float) Decimal::round($periodDebtAmount),
+            'revenue_trend' => $this->computeTrendPercent((float) Decimal::round($revenue), (float) Decimal::round($prevRevenue)),
+            'expenses_trend' => $this->computeTrendPercent((float) Decimal::round($expenses), (float) Decimal::round($prevExpenses)),
         ];
     }
 
@@ -456,9 +456,9 @@ class Dashboard extends Model
         foreach ($rows as &$row) {
             $type = (string) ($row['type'] ?? '');
             $isDebit = in_array($type, ['income', 'transfer', 'debt_payment'], true);
-            $row['amount'] = $isDebit
-                ? (float) ($row['debit_total'] ?? 0)
-                : (float) ($row['credit_total'] ?? 0);
+            $row['amount'] = (float) Decimal::round(
+                $isDebit ? ($row['debit_total'] ?? 0) : ($row['credit_total'] ?? 0)
+            );
             $row['category'] = (string) ($row['account_name'] ?: ucfirst($type));
         }
 
@@ -782,19 +782,19 @@ class Dashboard extends Model
             }
 
             $type = (string) ($row['type'] ?? '');
-            $debit = (float) ($row['debit_total'] ?? 0);
-            $credit = (float) ($row['credit_total'] ?? 0);
+            $debit = Decimal::round($row['debit_total'] ?? 0);
+            $credit = Decimal::round($row['credit_total'] ?? 0);
 
             if (in_array($type, ['income', 'debt_payment'], true)) {
-                $dailyOccasionalIncome[$dateKey] = ($dailyOccasionalIncome[$dateKey] ?? 0.0) + $debit;
+                $dailyOccasionalIncome[$dateKey] = Decimal::add($dailyOccasionalIncome[$dateKey] ?? '0', $debit);
             } elseif ($type === 'expense') {
-                $dailyExpenses[$dateKey] = ($dailyExpenses[$dateKey] ?? 0.0) + $credit;
+                $dailyExpenses[$dateKey] = Decimal::add($dailyExpenses[$dateKey] ?? '0', $credit);
             }
 
             if (in_array($type, ['income', 'debt_payment'], true)) {
-                $dailyNet[$dateKey] = ($dailyNet[$dateKey] ?? 0.0) + $debit;
+                $dailyNet[$dateKey] = Decimal::add($dailyNet[$dateKey] ?? '0', $debit);
             } elseif ($type === 'expense') {
-                $dailyNet[$dateKey] = ($dailyNet[$dateKey] ?? 0.0) - $credit;
+                $dailyNet[$dateKey] = Decimal::sub($dailyNet[$dateKey] ?? '0', $credit);
             }
         }
         foreach ($invoiceRows as $row) {
@@ -802,9 +802,9 @@ class Dashboard extends Model
             if ($key === '') {
                 continue;
             }
-            $cashValue = (float) ($row['cash_total'] ?? 0);
-            $dailyInvoiceIncome[$key] = ($dailyInvoiceIncome[$key] ?? 0.0) + $cashValue;
-            $dailyNet[$key] = ($dailyNet[$key] ?? 0.0) + $cashValue;
+            $cashValue = Decimal::round($row['cash_total'] ?? 0);
+            $dailyInvoiceIncome[$key] = Decimal::add($dailyInvoiceIncome[$key] ?? '0', $cashValue);
+            $dailyNet[$key] = Decimal::add($dailyNet[$key] ?? '0', $cashValue);
         }
 
         $labels = [];
@@ -818,26 +818,26 @@ class Dashboard extends Model
                 $monthStart = $cursor->modify('first day of this month');
                 $monthEnd = $cursor->modify('last day of this month');
 
-                $netSum = 0.0;
-                $invoiceIncomeSum = 0.0;
-                $occasionalIncomeSum = 0.0;
-                $expenseSum = 0.0;
+                $netSum = '0';
+                $invoiceIncomeSum = '0';
+                $occasionalIncomeSum = '0';
+                $expenseSum = '0';
 
                 $dayCursor = $monthStart;
                 while ($dayCursor <= $monthEnd) {
                     $key = $dayCursor->format('Y-m-d');
-                    $netSum += (float) ($dailyNet[$key] ?? 0);
-                    $invoiceIncomeSum += (float) ($dailyInvoiceIncome[$key] ?? 0);
-                    $occasionalIncomeSum += (float) ($dailyOccasionalIncome[$key] ?? 0);
-                    $expenseSum += (float) ($dailyExpenses[$key] ?? 0);
+                    $netSum = Decimal::add($netSum, $dailyNet[$key] ?? 0);
+                    $invoiceIncomeSum = Decimal::add($invoiceIncomeSum, $dailyInvoiceIncome[$key] ?? 0);
+                    $occasionalIncomeSum = Decimal::add($occasionalIncomeSum, $dailyOccasionalIncome[$key] ?? 0);
+                    $expenseSum = Decimal::add($expenseSum, $dailyExpenses[$key] ?? 0);
                     $dayCursor = $dayCursor->modify('+1 day');
                 }
 
                 $labels[] = $monthStart->format('M Y');
-                $netValues[] = round($netSum, 2);
-                $invoiceIncomeValues[] = round($invoiceIncomeSum, 2);
-                $occasionalIncomeValues[] = round($occasionalIncomeSum, 2);
-                $expenseValues[] = round($expenseSum, 2);
+                $netValues[] = (float) Decimal::round($netSum);
+                $invoiceIncomeValues[] = (float) Decimal::round($invoiceIncomeSum);
+                $occasionalIncomeValues[] = (float) Decimal::round($occasionalIncomeSum);
+                $expenseValues[] = (float) Decimal::round($expenseSum);
                 $cursor = $cursor->modify('+1 month');
             }
         } else {
@@ -845,10 +845,10 @@ class Dashboard extends Model
             while ($cursor <= $end) {
                 $key = $cursor->format('Y-m-d');
                 $labels[] = $cursor->format('d/m');
-                $netValues[] = round((float) ($dailyNet[$key] ?? 0), 2);
-                $invoiceIncomeValues[] = round((float) ($dailyInvoiceIncome[$key] ?? 0), 2);
-                $occasionalIncomeValues[] = round((float) ($dailyOccasionalIncome[$key] ?? 0), 2);
-                $expenseValues[] = round((float) ($dailyExpenses[$key] ?? 0), 2);
+                $netValues[] = (float) Decimal::round($dailyNet[$key] ?? 0);
+                $invoiceIncomeValues[] = (float) Decimal::round($dailyInvoiceIncome[$key] ?? 0);
+                $occasionalIncomeValues[] = (float) Decimal::round($dailyOccasionalIncome[$key] ?? 0);
+                $expenseValues[] = (float) Decimal::round($dailyExpenses[$key] ?? 0);
                 $cursor = $cursor->modify('+1 day');
             }
         }
@@ -933,7 +933,7 @@ class Dashboard extends Model
         foreach ($rows as $row) {
             $key = (string) ($row['subcategory'] ?? 'other');
             $labels[] = $subcategoryLabels[$key] ?? 'Autre';
-            $values[] = round((float) ($row['amount'] ?? 0), 2);
+            $values[] = (float) Decimal::round($row['amount'] ?? 0);
             $colors[] = $subcategoryColors[$key] ?? '#64748B';
         }
 
@@ -964,7 +964,7 @@ class Dashboard extends Model
             }
         }
 
-        if (($stats['revenue'] ?? 0) > ($stats['expenses'] ?? 0)) {
+        if (($stats['revenue'] ?? 0) > (float) ($stats['expenses'] ?? 0)) {
             $insights[] = [
                 'type' => 'success',
                 'title' => 'Marge positive',
@@ -975,7 +975,7 @@ class Dashboard extends Model
         $insights[] = [
             'type' => 'info',
             'title' => 'TVA estimee',
-            'message' => 'Montant TVA non reglee: $' . number_format((float) ($stats['vat_due'] ?? 0), 2),
+            'message' => 'Montant TVA non reglee: $' . number_format((float) Decimal::round($stats['vat_due'] ?? 0), 2),
         ];
 
         return array_slice($insights, 0, 4);

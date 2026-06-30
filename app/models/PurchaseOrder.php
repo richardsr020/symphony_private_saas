@@ -131,13 +131,13 @@ class PurchaseOrder extends Model
             if ($qty <= 0) {
                 continue;
             }
-            $purchasePrice = round((float) ($row['purchase_price'] ?? 0), 2);
+            $purchasePrice = Decimal::round($row['purchase_price'] ?? 0);
             $items[] = [
                 'product_id' => (int) ($row['product_id'] ?? 0),
                 'description' => (string) ($row['name'] ?? ''),
                 'quantity' => $qty,
                 'unit_cost' => $purchasePrice,
-                'line_total' => round($qty * $purchasePrice, 2),
+                'line_total' => Decimal::round(Decimal::mul((string) $qty, $purchasePrice)),
             ];
         }
 
@@ -207,7 +207,7 @@ class PurchaseOrder extends Model
                 foreach ($items as $item) {
                     $productId = (int) ($item['product_id'] ?? 0);
                     $quantity = round((float) ($item['quantity'] ?? 0), 2);
-                    $unitCost = round((float) ($item['unit_cost'] ?? 0), 6);
+                    $unitCost = Decimal::round($item['unit_cost'] ?? 0);
                     if ($productId <= 0 || $quantity <= 0) {
                         continue;
                     }
@@ -260,11 +260,11 @@ class PurchaseOrder extends Model
             throw new \InvalidArgumentException('Ajoutez au moins une ligne valide.');
         }
 
-        $total = 0.0;
+        $total = '0';
         foreach ($items as $item) {
-            $total += (float) ($item['line_total'] ?? 0);
+            $total = Decimal::add($total, $item['line_total'] ?? 0);
         }
-        $total = round($total, 2);
+        $total = Decimal::round($total);
 
         $this->db->beginTransaction();
         try {
@@ -302,8 +302,8 @@ class PurchaseOrder extends Model
                         'product_id' => (int) ($item['product_id'] ?? 0),
                         'description' => substr((string) ($item['description'] ?? ''), 0, 255),
                         'quantity' => round((float) ($item['quantity'] ?? 0), 2),
-                        'unit_cost' => round((float) ($item['unit_cost'] ?? 0), 2),
-                        'line_total' => round((float) ($item['line_total'] ?? 0), 2),
+                        'unit_cost' => $item['unit_cost'] ?? '0',
+                        'line_total' => $item['line_total'] ?? '0',
                     ]
                 );
             }
@@ -406,7 +406,7 @@ class PurchaseOrder extends Model
                 'avg_daily_outflow' => round($avgDailyOutflow, 3),
                 'days_cover' => round($daysCover, 1),
                 'suggested_qty' => ceil($suggestedQty),
-                'purchase_price' => round((float) ($row['purchase_price'] ?? 0), 2),
+                'purchase_price' => Decimal::round($row['purchase_price'] ?? 0),
                 'urgency_score' => $urgencyScore,
             ];
         }
@@ -431,11 +431,11 @@ class PurchaseOrder extends Model
         array $items
     ): int {
         $orderNumber = $this->generateNextOrderNumber($companyId);
-        $total = 0.0;
+        $total = '0';
         foreach ($items as $item) {
-            $total += (float) ($item['line_total'] ?? 0);
+            $total = Decimal::add($total, $item['line_total'] ?? 0);
         }
-        $total = round($total, 2);
+        $total = Decimal::round($total);
 
         $this->db->beginTransaction();
         try {
@@ -464,8 +464,8 @@ class PurchaseOrder extends Model
                         'product_id' => (int) ($item['product_id'] ?? 0),
                         'description' => substr((string) ($item['description'] ?? ''), 0, 255),
                         'quantity' => round((float) ($item['quantity'] ?? 0), 2),
-                        'unit_cost' => round((float) ($item['unit_cost'] ?? 0), 2),
-                        'line_total' => round((float) ($item['line_total'] ?? 0), 2),
+                        'unit_cost' => $item['unit_cost'] ?? '0',
+                        'line_total' => $item['line_total'] ?? '0',
                     ]
                 );
             }
@@ -520,7 +520,7 @@ class PurchaseOrder extends Model
         for ($i = 0; $i < $count; $i++) {
             $productId = (int) ($productIds[$i] ?? 0);
             $qty = round((float) ($quantities[$i] ?? 0), 2);
-            $unitCost = round((float) ($unitCosts[$i] ?? 0), 2);
+            $unitCost = Decimal::round($unitCosts[$i] ?? 0);
             if ($productId <= 0 || $qty <= 0) {
                 continue;
             }
@@ -533,7 +533,7 @@ class PurchaseOrder extends Model
                 'description' => (string) ($product['name'] ?? ''),
                 'quantity' => $qty,
                 'unit_cost' => $unitCost,
-                'line_total' => round($qty * $unitCost, 2),
+                'line_total' => Decimal::round(Decimal::mul((string) $qty, $unitCost)),
             ];
         }
 
