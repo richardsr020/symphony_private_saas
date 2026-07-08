@@ -244,7 +244,8 @@ class SettingsController extends Controller
             if ($updatedUser !== null) {
                 $sessionUser['first_name'] = (string) ($updatedUser['first_name'] ?? '');
                 $sessionUser['last_name'] = (string) ($updatedUser['last_name'] ?? '');
-                $sessionUser['matricule'] = (string) ($updatedUser['matricule'] ?? $updatedUser['email'] ?? '');
+                $sessionUser['matricule'] = (string) ($updatedUser['matricule'] ?? '');
+                $sessionUser['email'] = (string) ($updatedUser['email'] ?? '');
                 $sessionUser['language'] = (string) ($updatedUser['language'] ?? ($sessionUser['language'] ?? 'fr'));
                 $sessionUser['avatar'] = (string) ($updatedUser['avatar'] ?? '');
                 Session::set('user', $sessionUser);
@@ -355,6 +356,7 @@ class SettingsController extends Controller
         $matricule = trim((string) ($_POST['matricule'] ?? ''));
         $firstName = trim((string) ($_POST['first_name'] ?? ''));
         $lastName = trim((string) ($_POST['last_name'] ?? ''));
+        $email = trim((string) ($_POST['email'] ?? ''));
         $password = (string) ($_POST['password'] ?? '');
         $confirmPassword = (string) ($_POST['confirm_password'] ?? '');
         $newUserRoleRaw = strtolower(trim((string) ($_POST['role'] ?? RolePermissions::defaultRole())));
@@ -366,8 +368,12 @@ class SettingsController extends Controller
         }
         $newUserRole = $newUserRoleRaw;
 
-        if ($matricule === '' || $firstName === '' || $lastName === '' || $password === '') {
+        if ($matricule === '' || $firstName === '' || $lastName === '' || $email === '' || $password === '') {
             $this->redirect('/settings?tab=team&error=missing_fields');
+        }
+
+        if (filter_var($email, FILTER_VALIDATE_EMAIL) === false) {
+            $this->redirect('/settings?tab=team&error=invalid_email');
         }
 
         if (strlen($password) < 8) {
@@ -387,16 +393,22 @@ class SettingsController extends Controller
             $this->redirect('/settings?tab=team&error=matricule_taken');
         }
 
+        if ($userModel->findByEmail($email) !== null) {
+            $this->redirect('/settings?tab=team&error=email_taken');
+        }
+
         try {
             $newUserId = $userModel->createUserForCompany((int) $sessionUser['company_id'], [
                 'matricule' => $matricule,
                 'first_name' => $firstName,
                 'last_name' => $lastName,
+                'email' => $email,
                 'password' => $password,
                 'role' => $newUserRole,
             ]);
             AuditLogger::log((int) ($sessionUser['id'] ?? 0), 'user_created', 'users', $newUserId, null, [
                 'matricule' => $matricule,
+                'email' => $email,
                 'first_name' => $firstName,
                 'last_name' => $lastName,
                 'role' => $newUserRole,

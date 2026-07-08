@@ -42,25 +42,32 @@ class User extends Model
 
     public function findByMatricule(string $matricule): ?array
     {
-        return $this->findByEmail($matricule);
+        return $this->db->fetchOne(
+            'SELECT u.*, u.matricule, c.name AS company_name
+             FROM users u
+             INNER JOIN companies c ON c.id = u.company_id
+             WHERE u.matricule = :matricule
+             LIMIT 1',
+            ['matricule' => trim($matricule)]
+        );
     }
 
     public function findByEmail(string $email): ?array
     {
         return $this->db->fetchOne(
-            'SELECT u.*, u.email AS matricule, c.name AS company_name
+            'SELECT u.*, u.matricule, c.name AS company_name
              FROM users u
              INNER JOIN companies c ON c.id = u.company_id
-             WHERE u.email = :matricule
+             WHERE u.email = :email
              LIMIT 1',
-            ['matricule' => trim($email)]
+            ['email' => trim($email)]
         );
     }
 
     public function findById(int $id): ?array
     {
         return $this->db->fetchOne(
-            'SELECT u.*, u.email AS matricule, c.name AS company_name
+            'SELECT u.*, u.matricule, c.name AS company_name
              FROM users u
              INNER JOIN companies c ON c.id = u.company_id
              WHERE u.id = :id
@@ -72,7 +79,7 @@ class User extends Model
     public function getUsersByCompany(int $companyId): array
     {
         return $this->db->fetchAll(
-            'SELECT id, first_name, last_name, email AS matricule, role, is_active, created_at, last_login
+            'SELECT id, first_name, last_name, email, matricule, role, is_active, created_at, last_login
              FROM users
              WHERE company_id = :company_id
              ORDER BY created_at ASC',
@@ -132,11 +139,12 @@ class User extends Model
             $companyId = $this->db->lastInsertId();
 
             $this->db->execute(
-                'INSERT INTO users (company_id, email, password_hash, first_name, last_name, role, language, theme, is_active)
-                 VALUES (:company_id, :email, :password_hash, :first_name, :last_name, :role, :language, :theme, :is_active)',
+                'INSERT INTO users (company_id, email, matricule, password_hash, first_name, last_name, role, language, theme, is_active)
+                 VALUES (:company_id, :email, :matricule, :password_hash, :first_name, :last_name, :role, :language, :theme, :is_active)',
                 [
                     'company_id' => $companyId,
                     'email' => $email,
+                    'matricule' => null,
                     'password_hash' => $passwordHash,
                     'first_name' => $firstName !== '' ? $firstName : null,
                     'last_name' => $lastName !== '' ? $lastName : null,
@@ -170,13 +178,16 @@ class User extends Model
         }
 
         $role = RolePermissions::normalizeRole((string) ($payload['role'] ?? RolePermissions::defaultRole()));
+        $email = trim((string) ($payload['email'] ?? $payload['matricule'] ?? ''));
+        $matricule = trim((string) ($payload['matricule'] ?? ''));
 
         $this->db->execute(
-            'INSERT INTO users (company_id, email, password_hash, first_name, last_name, role, language, theme, is_active)
-             VALUES (:company_id, :email, :password_hash, :first_name, :last_name, :role, :language, :theme, :is_active)',
+            'INSERT INTO users (company_id, email, matricule, password_hash, first_name, last_name, role, language, theme, is_active)
+             VALUES (:company_id, :email, :matricule, :password_hash, :first_name, :last_name, :role, :language, :theme, :is_active)',
             [
                 'company_id' => $companyId,
-                'email' => $payload['matricule'],
+                'email' => $email,
+                'matricule' => $matricule,
                 'password_hash' => $passwordHash,
                 'first_name' => $payload['first_name'],
                 'last_name' => $payload['last_name'],
@@ -203,12 +214,13 @@ class User extends Model
         $firstName = trim((string) ($payload['first_name'] ?? ''));
         $lastName = trim((string) ($payload['last_name'] ?? ''));
         $matricule = trim((string) ($payload['matricule'] ?? ''));
+        $email = trim((string) ($payload['email'] ?? $matricule));
         $language = trim((string) ($payload['language'] ?? 'fr'));
         $theme = trim((string) ($payload['theme'] ?? 'light'));
         $avatarProvided = array_key_exists('avatar', $payload);
         $avatar = trim((string) ($payload['avatar'] ?? ''));
 
-        if ($firstName === '' || $lastName === '' || $matricule === '') {
+        if ($firstName === '' || $lastName === '' || $matricule === '' || $email === '') {
             throw new \InvalidArgumentException('Champs profil obligatoires manquants.');
         }
 
@@ -223,17 +235,17 @@ class User extends Model
         $existing = $this->db->fetchOne(
             'SELECT id
              FROM users
-             WHERE email = :matricule
+             WHERE email = :email
                AND id <> :id
              LIMIT 1',
             [
-                'matricule' => $matricule,
+                'email' => $email,
                 'id' => $userId,
             ]
         );
 
         if ($existing !== null) {
-            throw new \InvalidArgumentException('Matricule déjà utilisé.');
+            throw new \InvalidArgumentException('Email déjà utilisé.');
         }
 
         if (!$avatarProvided) {
@@ -251,7 +263,8 @@ class User extends Model
             'UPDATE users
              SET first_name = :first_name,
                  last_name = :last_name,
-                 email = :matricule,
+                 email = :email,
+                 matricule = :matricule,
                  language = :language,
                  theme = :theme,
                  avatar = :avatar
@@ -259,6 +272,7 @@ class User extends Model
             [
                 'first_name' => $firstName,
                 'last_name' => $lastName,
+                'email' => $email,
                 'matricule' => $matricule,
                 'language' => $language,
                 'theme' => $theme,

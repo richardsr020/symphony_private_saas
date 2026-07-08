@@ -83,6 +83,8 @@ $teamErrors = [
     'last_admin_required' => 'Impossible de desactiver ou supprimer le dernier administrateur actif.',
     'user_delete_failed' => 'Impossible de supprimer l\'utilisateur pour le moment.',
     'invalid_role' => 'Role utilisateur invalide.',
+    'invalid_email' => 'Email invalide.',
+    'email_taken' => 'Cet email est déjà utilisé.',
     'ai_update_failed' => 'Impossible de sauvegarder la configuration IA.',
     'invalid_stock_form_payload' => 'Veuillez verifier la configuration du formulaire produit.',
     'stock_form_update_failed' => 'Impossible de sauvegarder le formulaire produit pour le moment.',
@@ -91,7 +93,7 @@ $teamSuccess = [
     'profile' => 'Profil mis a jour avec succes.',
     'company' => 'Informations entreprise mises a jour.',
     'fiscal' => 'Configuration de l\'exercice comptable mise a jour.',
-    'user_created' => 'Utilisateur ajouté avec succès.',
+    'user_created' => 'Utilisateur créé avec succès. Il peut maintenant se connecter avec son email et son mot de passe.',
     'user_status_updated' => 'Statut utilisateur mis a jour.',
     'user_role_updated' => 'Role utilisateur mis a jour.',
     'user_password_reset' => 'Mot de passe utilisateur reinitialise.',
@@ -260,10 +262,10 @@ $pfDefaultBaseUnit = (string) ($pfDefaults['base_unit_code'] ?? 'unite');
                             <label class="form-label">Matricule</label>
                             <input type="text" class="form-input" name="matricule" value="<?= htmlspecialchars((string) ($user['matricule'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required>
                         </div>
-                        
+
                         <div class="form-group">
-                            <label class="form-label">Téléphone</label>
-                            <input type="tel" class="form-input" value="">
+                            <label class="form-label">Email</label>
+                            <input type="email" class="form-input" name="email" value="<?= htmlspecialchars((string) ($user['email'] ?? ''), ENT_QUOTES, 'UTF-8') ?>" required>
                         </div>
                         
                         <div class="form-group">
@@ -606,6 +608,11 @@ $pfDefaultBaseUnit = (string) ($pfDefaults['base_unit_code'] ?? 'unite');
                             </div>
 
                             <div class="form-group">
+                                <label class="form-label">Email</label>
+                                <input type="email" name="email" class="form-input" required>
+                            </div>
+
+                            <div class="form-group">
                                 <label class="form-label">Mot de passe</label>
                                 <input type="password" name="password" class="form-input" minlength="8" required>
                             </div>
@@ -654,6 +661,7 @@ $pfDefaultBaseUnit = (string) ($pfDefaults['base_unit_code'] ?? 'unite');
                                         <div>
                                             <strong><?= htmlspecialchars($memberFullName !== '' ? $memberFullName : 'Utilisateur', ENT_QUOTES, 'UTF-8') ?></strong>
                                             <div style="font-size: 12px; color: var(--text-secondary);"><?= htmlspecialchars((string) ($member['matricule'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
+                                            <div style="font-size: 12px; color: var(--text-secondary);"><?= htmlspecialchars((string) ($member['email'] ?? ''), ENT_QUOTES, 'UTF-8') ?></div>
                                         </div>
                                         <div style="text-align: right;">
                                             <div class="member-role"><?= htmlspecialchars($memberRole, ENT_QUOTES, 'UTF-8') ?></div>

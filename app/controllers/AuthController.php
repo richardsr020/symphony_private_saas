@@ -186,7 +186,8 @@ class AuthController extends Controller
             'first_name' => (string) ($user['first_name'] ?? ''),
             'last_name' => (string) ($user['last_name'] ?? ''),
             'name' => trim((string) (($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? ''))),
-            'matricule' => (string) ($user['matricule'] ?? $user['email'] ?? ''),
+            'matricule' => (string) ($user['matricule'] ?? ''),
+            'email' => (string) ($user['email'] ?? ''),
             'role' => RolePermissions::normalizeRole((string) ($user['role'] ?? '')),
         ]);
     }
