@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Core\Decimal;
 use DateTimeImmutable;
 
 class Dashboard extends Model

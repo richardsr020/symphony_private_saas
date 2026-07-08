@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Core\Decimal;
+
 class Product extends Model
 {
     public function getSuppliersByCompany(int $companyId): array

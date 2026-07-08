@@ -3,6 +3,7 @@
 namespace App\Controllers;
 
 use App\Core\AuditLogger;
+use App\Core\Decimal;
 use App\Core\ExcelExporter;
 use App\Core\RolePermissions;
 use App\Core\Session;

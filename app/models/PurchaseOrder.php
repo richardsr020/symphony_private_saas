@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Core\Decimal;
+
 class PurchaseOrder extends Model
 {
     public function getByCompany(int $companyId, int $limit = 30): array
